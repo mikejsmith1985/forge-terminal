@@ -20,19 +20,9 @@ func buildHostedStatus() hostedStatusResponse {
 	running, tunnelURL, _ := tunnelMgr.Status()
 	accessURL := tunnelURL
 	qrBase64 := ""
-	persistent := false
 
-	cfg, err := loadNotifyConfig()
-	if err == nil {
-		switch cfg.TunnelProvider {
-		case "tailscale":
-			persistent = true
-		case "cloudflare-named":
-			if cfg.CloudflareTunnelToken != "" && cfg.CloudflareTunnelHostname != "" {
-				persistent = true
-			}
-		}
-	}
+	// Tailscale Funnel URLs are tied to the device name, so they are stable.
+	persistent := true
 
 	if tunnelURL != "" {
 		if globalToken != "" {
@@ -62,7 +52,7 @@ func handleHostedStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleHostedStart handles POST /api/hosted/start
-// Ensures a token exists (generating one if needed) and starts the Cloudflare tunnel.
+// Ensures a token exists (generating one if needed) and starts Tailscale Funnel.
 // If a token was just generated, it is set as a cookie on the response so the
 // current browser session is not immediately locked out.
 func handleHostedStart(w http.ResponseWriter, r *http.Request) {

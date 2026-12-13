@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -38,8 +40,38 @@ func TestHandleCompanionPreference_GetDefault(t *testing.T) {
 	if got["method"] != "" {
 		t.Errorf("expected empty method when no preference saved, got %v", got["method"])
 	}
-	if got["methodResolved"] != "named" {
-		t.Errorf("expected methodResolved=named (default), got %v", got["methodResolved"])
+	if got["methodResolved"] != "tailscale" {
+		t.Errorf("expected methodResolved=tailscale (default), got %v", got["methodResolved"])
+	}
+}
+
+// TestHandleCompanionPreference_IgnoresRemovedCloudflareMethod proves a
+// preference saved before the Cloudflare tunnels were removed ("named" or
+// "quick") reads back as no preference, so the UI falls to Tailscale.
+func TestHandleCompanionPreference_IgnoresRemovedCloudflareMethod(t *testing.T) {
+	for _, removedMethod := range []string{"named", "quick"} {
+		withTempHome(t)
+		path, err := companionPreferencePath()
+		if err != nil {
+			t.Fatalf("preference path: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(path, []byte(`{"method":"`+removedMethod+`"}`), 0o644); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+
+		rec := httptest.NewRecorder()
+		handleCompanionPreference(rec, httptest.NewRequest(http.MethodGet, "/api/companion/preference", nil))
+		var got map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got["method"] != "" || got["methodResolved"] != "tailscale" {
+			t.Errorf("saved %q: got method=%v methodResolved=%v, want empty and tailscale",
+				removedMethod, got["method"], got["methodResolved"])
+		}
 	}
 }
 
@@ -88,7 +120,7 @@ func TestHandleCompanionPreference_EmptyMethodClears(t *testing.T) {
 	withTempHome(t)
 
 	// Save a preference first.
-	if err := saveCompanionPreference(CompanionMethodQuick); err != nil {
+	if err := saveCompanionPreference(CompanionMethodTailscale); err != nil {
 		t.Fatalf("seed save: %v", err)
 	}
 
@@ -101,7 +133,7 @@ func TestHandleCompanionPreference_EmptyMethodClears(t *testing.T) {
 		t.Fatalf("clear expected 200, got %d", rec.Code)
 	}
 
-	// After clearing, GET returns no method but methodResolved=named.
+	// After clearing, GET returns no method but methodResolved=tailscale.
 	get := httptest.NewRequest(http.MethodGet, "/api/companion/preference", nil)
 	getRec := httptest.NewRecorder()
 	handleCompanionPreference(getRec, get)

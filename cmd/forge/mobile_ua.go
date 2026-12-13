@@ -1,7 +1,7 @@
 // mobile_ua.go — User-Agent detection for the mobile-first redirect.
 //
-// When a phone or tablet hits the bare Forge URL (e.g. via a Cloudflare
-// tunnel hostname), we want it to land on the Companion PWA at
+// When a phone or tablet hits the bare Forge URL (e.g. via a Tailscale
+// Funnel hostname), we want it to land on the Companion PWA at
 // /companion/ instead of the auth-protected desktop terminal.  The
 // detection is intentionally conservative — only well-known mobile
 // User-Agent tokens trigger the redirect so a desktop developer testing

@@ -7,15 +7,15 @@ import (
 
 func TestBuildHostedURL(t *testing.T) {
 	t.Run("builds URL with token param", func(t *testing.T) {
-		url := BuildHostedURL("https://abc123.trycloudflare.com", "mytoken123")
-		if url != "https://abc123.trycloudflare.com?token=mytoken123" {
+		url := BuildHostedURL("https://mypc.tail1234.ts.net", "mytoken123")
+		if url != "https://mypc.tail1234.ts.net?token=mytoken123" {
 			t.Errorf("got %q", url)
 		}
 	})
 
 	t.Run("builds URL without token when empty", func(t *testing.T) {
-		url := BuildHostedURL("https://abc123.trycloudflare.com", "")
-		if url != "https://abc123.trycloudflare.com" {
+		url := BuildHostedURL("https://mypc.tail1234.ts.net", "")
+		if url != "https://mypc.tail1234.ts.net" {
 			t.Errorf("got %q", url)
 		}
 	})
@@ -93,7 +93,7 @@ func TestBuildPlainForgeURL(t *testing.T) {
 func TestPrintHostedAccessInfo(t *testing.T) {
 	t.Run("output contains QR block characters", func(t *testing.T) {
 		var buf strings.Builder
-		PrintHostedAccessInfo(&buf, "https://test.trycloudflare.com", "testtoken")
+		PrintHostedAccessInfo(&buf, "https://test.tail1234.ts.net", "testtoken")
 		output := buf.String()
 		// QR codes use Unicode block characters
 		if !strings.ContainsAny(output, "█▀▄ ") {
@@ -103,9 +103,9 @@ func TestPrintHostedAccessInfo(t *testing.T) {
 
 	t.Run("output contains the URL", func(t *testing.T) {
 		var buf strings.Builder
-		PrintHostedAccessInfo(&buf, "https://test.trycloudflare.com", "testtoken")
+		PrintHostedAccessInfo(&buf, "https://test.tail1234.ts.net", "testtoken")
 		output := buf.String()
-		if !strings.Contains(output, "https://test.trycloudflare.com") {
+		if !strings.Contains(output, "https://test.tail1234.ts.net") {
 			t.Error("output doesn't contain the URL")
 		}
 	})

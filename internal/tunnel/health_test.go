@@ -20,50 +20,44 @@ func TestRanker_EmptyReturnsLANAbsent(t *testing.T) {
 }
 
 // TestRanker_HealthyBeatsConfigured is the core contract: a
-// less-preferred-but-healthy mode wins over a more-preferred-but-broken
-// mode. This prevents the "stuck on dead Named Tunnel" failure mode the
-// rubber-duck review flagged.
+// less-preferred-but-healthy mode wins over a more-preferred-but-not-running
+// mode, so the phone is never pointed at a dead URL.
 func TestRanker_HealthyBeatsConfigured(t *testing.T) {
 	r := NewRanker()
 
-	// Named is broken — only configured on disk, not running.
-	r.Set(HealthState{Mode: ModeIDNamed, Stage: StageConfigured})
-	// Quick is currently up and serving traffic.
-	r.Set(HealthState{Mode: ModeIDQuick, Stage: StageHealthy,
-		URL: "https://abc.trycloudflare.com"})
+	r.Set(HealthState{Mode: ModeIDTailscale, Stage: StageConfigured})
+	r.Set(HealthState{Mode: ModeIDLAN, Stage: StageHealthy, URL: "http://192.168.0.2:3005"})
 
 	best := r.Best()
-	if best.Mode != ModeIDQuick {
-		t.Errorf("expected healthy Quick to win over configured Named, got %s", best.Mode)
+	if best.Mode != ModeIDLAN {
+		t.Errorf("expected healthy LAN to win over configured Tailscale, got %s", best.Mode)
 	}
 }
 
 // TestRanker_HealthyTiebreakByModePreference confirms the
-// Named > Tailscale > Quick > LAN ordering for equal-health ties.
+// Tailscale > LAN ordering for equal-health ties.
 func TestRanker_HealthyTiebreakByModePreference(t *testing.T) {
 	r := NewRanker()
-	r.Set(HealthState{Mode: ModeIDQuick, Stage: StageHealthy, URL: "q"})
-	r.Set(HealthState{Mode: ModeIDNamed, Stage: StageHealthy, URL: "n"})
+	r.Set(HealthState{Mode: ModeIDLAN, Stage: StageHealthy, URL: "l"})
 	r.Set(HealthState{Mode: ModeIDTailscale, Stage: StageHealthy, URL: "t"})
 
 	best := r.Best()
-	if best.Mode != ModeIDNamed {
-		t.Errorf("expected Named to win tie, got %s", best.Mode)
+	if best.Mode != ModeIDTailscale {
+		t.Errorf("expected Tailscale to win tie, got %s", best.Mode)
 	}
 }
 
 // TestRanker_DegradedRanksBelowConfigured — if we KNOW a mode is broken,
-// prefer a mode we haven't even tried yet. Otherwise the UI would keep
-// pointing users at a mode whose last probe failed.
+// prefer a mode we haven't even tried yet.
 func TestRanker_DegradedRanksBelowConfigured(t *testing.T) {
 	r := NewRanker()
-	r.Set(HealthState{Mode: ModeIDNamed, Stage: StageDegraded,
-		LastError: "DNS unresolved"})
-	r.Set(HealthState{Mode: ModeIDQuick, Stage: StageConfigured})
+	r.Set(HealthState{Mode: ModeIDTailscale, Stage: StageDegraded,
+		LastError: "funnel unreachable"})
+	r.Set(HealthState{Mode: ModeIDLAN, Stage: StageConfigured})
 
 	best := r.Best()
-	if best.Mode != ModeIDQuick {
-		t.Errorf("expected configured Quick to beat degraded Named, got %s (stage=%s)",
+	if best.Mode != ModeIDLAN {
+		t.Errorf("expected configured LAN to beat degraded Tailscale, got %s (stage=%s)",
 			best.Mode, best.Stage)
 	}
 }
@@ -72,20 +66,14 @@ func TestRanker_DegradedRanksBelowConfigured(t *testing.T) {
 // "Other ways to connect" expander will render.
 func TestRanker_AllReturnsSortedBestFirst(t *testing.T) {
 	r := NewRanker()
-	r.Set(HealthState{Mode: ModeIDLAN, Stage: StageHealthy, URL: "http://192.168.0.2"})
-	r.Set(HealthState{Mode: ModeIDNamed, Stage: StageAbsent})
-	r.Set(HealthState{Mode: ModeIDQuick, Stage: StageHealthy, URL: "https://q.trycloudflare.com"})
 	r.Set(HealthState{Mode: ModeIDTailscale, Stage: StageDegraded})
+	r.Set(HealthState{Mode: ModeIDLAN, Stage: StageHealthy, URL: "http://192.168.0.2"})
 
 	all := r.All()
-	if len(all) != 4 {
-		t.Fatalf("expected 4 states, got %d", len(all))
+	if len(all) != 2 {
+		t.Fatalf("expected 2 states, got %d", len(all))
 	}
-
-	// Healthy Quick and Healthy LAN should come first; Named (Absent)
-	// and Tailscale (Degraded) are at the bottom. Among the two healthy
-	// options, Quick > LAN by mode preference.
-	want := []ModeID{ModeIDQuick, ModeIDLAN, ModeIDTailscale, ModeIDNamed}
+	want := []ModeID{ModeIDLAN, ModeIDTailscale}
 	for i, w := range want {
 		if all[i].Mode != w {
 			t.Errorf("position %d: want %s, got %s", i, w, all[i].Mode)
@@ -98,10 +86,10 @@ func TestRanker_AllReturnsSortedBestFirst(t *testing.T) {
 // we must not accumulate history in the live Ranker).
 func TestRanker_SetOverwrites(t *testing.T) {
 	r := NewRanker()
-	r.Set(HealthState{Mode: ModeIDNamed, Stage: StageHealthy, URL: "x"})
-	r.Set(HealthState{Mode: ModeIDNamed, Stage: StageDegraded, LastError: "probe failed"})
+	r.Set(HealthState{Mode: ModeIDTailscale, Stage: StageHealthy, URL: "x"})
+	r.Set(HealthState{Mode: ModeIDTailscale, Stage: StageDegraded, LastError: "probe failed"})
 
-	got := r.Get(ModeIDNamed)
+	got := r.Get(ModeIDTailscale)
 	if got.Stage != StageDegraded {
 		t.Errorf("expected latest state (Degraded), got %s", got.Stage)
 	}
@@ -125,7 +113,7 @@ func TestHealthState_IsUsable(t *testing.T) {
 		{StageAbsent, false},
 	}
 	for _, tc := range cases {
-		h := HealthState{Mode: ModeIDNamed, Stage: tc.stage}
+		h := HealthState{Mode: ModeIDTailscale, Stage: tc.stage}
 		if got := h.IsUsable(); got != tc.want {
 			t.Errorf("stage %s: IsUsable()=%v, want %v", tc.stage, got, tc.want)
 		}

@@ -1,13 +1,13 @@
 // handlers_companion.go — Forge Companion preference API.
 //
 // Persists which connection method the user wants the companion card to
-// default to (named, quick, tailscale).  Stored separately from the
+// default to (tailscale).  Stored separately from the
 // tunnel/preference.json file so changing the companion default does not
 // silently override the global tunnel ranker preference (which can pin
 // LAN, etc.).
 //
 // File: ~/.forge/companion/preference.json
-//   { "method": "named" | "quick" | "tailscale", "updatedAt": "..." }
+//   { "method": "tailscale", "updatedAt": "..." }
 //
 // Routes:
 //   GET  /api/companion/preference  → { method, methodResolved }
@@ -27,21 +27,17 @@ import (
 	"github.com/mikejsmith1985/forge-terminal/internal/storage"
 )
 
-// CompanionMethod enumerates the three connection methods the companion
-// wizard exposes.  LAN remains accessible from advanced settings, so it
-// is intentionally NOT a valid companion preference.
+// CompanionMethod enumerates the connection methods the companion wizard
+// exposes.  LAN remains accessible from advanced settings, so it is
+// intentionally NOT a valid companion preference.
 type CompanionMethod string
 
-const (
-	CompanionMethodNamed     CompanionMethod = "named"
-	CompanionMethodQuick     CompanionMethod = "quick"
-	CompanionMethodTailscale CompanionMethod = "tailscale"
-)
+// CompanionMethodTailscale reaches this PC over the user's tailnet. It is
+// the only method since the Cloudflare tunnels were removed.
+const CompanionMethodTailscale CompanionMethod = "tailscale"
 
 // validCompanionMethods is the allowlist used when validating POSTs.
 var validCompanionMethods = map[CompanionMethod]bool{
-	CompanionMethodNamed:     true,
-	CompanionMethodQuick:     true,
 	CompanionMethodTailscale: true,
 }
 
@@ -77,6 +73,11 @@ func loadCompanionPreference() (CompanionPreference, error) {
 	var pref CompanionPreference
 	if err := json.Unmarshal(data, &pref); err != nil {
 		return CompanionPreference{}, err
+	}
+	// A method saved by an older version (the removed Cloudflare "named" or
+	// "quick") reads as no preference, so the UI falls back to the default.
+	if !validCompanionMethods[pref.Method] {
+		return CompanionPreference{}, nil
 	}
 	return pref, nil
 }
@@ -130,10 +131,10 @@ func handleCompanionPreference(w http.ResponseWriter, r *http.Request) {
 		}
 		// methodResolved gives the UI a sensible default even when the
 		// user has never picked a method.  It mirrors the preference if
-		// set, otherwise falls back to "named" (the recommended option).
+		// set, otherwise falls back to Tailscale.
 		resolved := pref.Method
 		if resolved == "" {
-			resolved = CompanionMethodNamed
+			resolved = CompanionMethodTailscale
 		}
 		writeCompanionJSON(w, map[string]any{
 			"method":         pref.Method,
@@ -150,7 +151,7 @@ func handleCompanionPreference(w http.ResponseWriter, r *http.Request) {
 		}
 		method := CompanionMethod(strings.TrimSpace(body.Method))
 		if method != "" && !validCompanionMethods[method] {
-			http.Error(w, "unknown method (allowed: named, quick, tailscale)", http.StatusBadRequest)
+			http.Error(w, "unknown method (allowed: tailscale)", http.StatusBadRequest)
 			return
 		}
 		if err := saveCompanionPreference(method); err != nil {

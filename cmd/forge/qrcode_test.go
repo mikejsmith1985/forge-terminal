@@ -17,11 +17,11 @@ func TestGenerateTerminalQR(t *testing.T) {
 		},
 		{
 			name: "URL with token",
-			url:  "https://abc123.trycloudflare.com?token=abc123def456",
+			url:  "https://mypc.tail1234.ts.net?token=abc123def456",
 		},
 		{
 			name: "long URL",
-			url:  "https://very-long-subdomain-here.trycloudflare.com/path?token=a-very-long-token-value-here-1234567890",
+			url:  "https://very-long-device-name-here.tail1234.ts.net/path?token=a-very-long-token-value-here-1234567890",
 		},
 		{
 			name:    "empty URL",

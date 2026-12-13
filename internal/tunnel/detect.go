@@ -6,9 +6,8 @@
 // under 200ms in the common case and lets the frontend re-fetch as
 // often as it needs without adding load.
 //
-// Health (as distinct from detection) is tracked by the Ranker the
-// Named supervisor writes into; Detect only flips Ranker entries for
-// modes that the supervisor doesn't own (Quick, Tailscale, LAN).
+// Health (as distinct from detection) is tracked by the Ranker; Detect
+// refreshes the Tailscale and LAN entries on every call.
 package tunnel
 
 import (
@@ -25,53 +24,9 @@ import (
 
 // DetectAll populates ranker with a fresh snapshot for every mode.
 // Safe to call concurrently — Ranker.Set is mutex-protected.
-//
-// Modes the Named supervisor manages (ModeIDNamed) are left alone so
-// this function cannot accidentally mask a live supervisor transition.
 func DetectAll(ctx context.Context, ranker *Ranker, localPort int) {
-	ranker.Set(detectNamed(ranker.Get(ModeIDNamed)))
 	ranker.Set(detectTailscale(ctx))
-	// Pass the current in-memory state so supervisor-set stages (Starting,
-	// Healthy, Degraded, Stopped) are not overwritten by file-system detection.
-	ranker.Set(detectQuick(ranker.Get(ModeIDQuick)))
 	ranker.Set(detectLAN(localPort))
-}
-
-// detectNamed returns the current Named state if a supervisor has
-// already written one; otherwise derives Configured/Absent from the
-// wizard files on disk. Never downgrades Healthy → Configured.
-//
-// States written by the supervisor (Healthy, Degraded, Starting, Stopped)
-// are treated as authoritative — DetectAll must not overwrite them, since
-// the supervisor is the only entity that has real connectivity information.
-// Only Absent and Configured are "detection-owned" states.
-func detectNamed(current HealthState) HealthState {
-	// Any stage beyond Configured means a supervisor has been running and
-	// has written real health information.  Preserve it even after crash
-	// exhaustion (Stopped) so the UI can show "Repair tunnel" rather than
-	// silently rolling back to "not yet started".
-	if current.Stage == StageHealthy || current.Stage == StageDegraded ||
-		current.Stage == StageStarting || current.Stage == StageStopped {
-		return current
-	}
-	st := LoadWizardState()
-	if !st.Created {
-		return HealthState{
-			Mode:         ModeIDNamed,
-			Stage:        StageAbsent,
-			RecoveryHint: "Set up a Named Tunnel for a stable URL",
-		}
-	}
-	url := ""
-	if st.Config != nil && st.Config.Hostname != "" {
-		url = "https://" + st.Config.Hostname
-	}
-	return HealthState{
-		Mode:         ModeIDNamed,
-		Stage:        StageConfigured,
-		URL:          url,
-		RecoveryHint: "Start Forge with the Named tunnel enabled",
-	}
 }
 
 // detectTailscale asks the local daemon (if installed) for its
@@ -121,32 +76,6 @@ func detectTailscale(ctx context.Context) HealthState {
 		Mode:  ModeIDTailscale,
 		Stage: StageConfigured,
 		URL:   "https://" + strings.TrimSuffix(s.Self.DNSName, "."),
-	}
-}
-
-// detectQuick reports the Quick Tunnel state.  Like detectNamed, it preserves
-// any live state written by the tunnel supervisor (Starting, Healthy, Degraded,
-// Stopped) so repeated DetectAll calls on the polling interval do not wipe a
-// running quick tunnel back to Configured.  Absent and Configured are the only
-// "detection-owned" states — derived from whether the cloudflared binary exists.
-func detectQuick(current HealthState) HealthState {
-	// Supervisor-owned stages: a running process has set real information
-	// that file-system detection cannot know about.  Preserve it.
-	if current.Stage == StageHealthy || current.Stage == StageDegraded ||
-		current.Stage == StageStarting || current.Stage == StageStopped {
-		return current
-	}
-	if ResolvePath() == "" {
-		return HealthState{
-			Mode:         ModeIDQuick,
-			Stage:        StageAbsent,
-			RecoveryHint: "Install cloudflared via the setup wizard",
-		}
-	}
-	return HealthState{
-		Mode:         ModeIDQuick,
-		Stage:        StageConfigured,
-		RecoveryHint: "Starts automatically — URL rotates on each Forge restart",
 	}
 }
 
@@ -246,8 +175,7 @@ func LoadPreference() Preference {
 // to avoid storing garbage that the ranker would silently ignore.
 func SavePreference(mode string) error {
 	switch mode {
-	case "", string(ModeIDNamed), string(ModeIDTailscale),
-		string(ModeIDQuick), string(ModeIDLAN):
+	case "", string(ModeIDTailscale), string(ModeIDLAN):
 		// ok
 	default:
 		return fmt.Errorf("unknown tunnel mode %q", mode)
@@ -264,4 +192,35 @@ func SavePreference(mode string) error {
 		return err
 	}
 	return atomicWriteFile(path, body, 0o600)
+}
+
+// atomicWriteFile writes data to path via a tmpfile+rename. On Windows
+// Rename won't overwrite, so we pre-remove the final path. Mode applies
+// only on POSIX.
+func atomicWriteFile(path string, data []byte, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".part"
+	_ = os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	_ = os.Remove(path)
+	return os.Rename(tmp, path)
 }

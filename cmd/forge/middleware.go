@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mikejsmith1985/forge-terminal/internal/tunnel"
 )
 
 // tunnelHostnameCache memoizes the result of tunnelHostnamesForCSPUncached
@@ -47,13 +46,8 @@ func rootlevellabsOrigin(origin string) bool {
 // tunnel modes expose, formatted as `https://<host>` for direct use in
 // Content-Security-Policy connect-src.
 //
-// Sources:
-//   - Named Tunnel hostname from the wizard state.json
-//   - Legacy named-tunnel hostname from notify_config.json (migration compat).
-//   - Tailscale MagicDNS name if a Self.DNSName was cached in the ranker.
-//
-// Quick Tunnel hosts (*.trycloudflare.com) are covered by a wildcard
-// below — no need to enumerate them here.
+// Source: the BaseURL in notify_config.json, which Forge rewrites to the
+// Tailscale Funnel URL whenever the funnel starts.
 func tunnelHostnamesForCSP() []string {
 	tunnelHostnameCacheMu.RLock()
 	if !tunnelHostnameCacheAt.IsZero() && time.Since(tunnelHostnameCacheAt) < tunnelHostnameCacheTTL {
@@ -91,16 +85,7 @@ func tunnelHostnamesForCSPUncached() []string {
 		out = append(out, url)
 	}
 
-	// Wizard-managed named tunnel
-	if st := tunnel.LoadWizardState(); st.Created && st.Config != nil {
-		add(st.Config.Hostname)
-	}
-
-	// Legacy token-based named tunnel
 	if cfg, err := loadNotifyConfig(); err == nil {
-		if cfg.CloudflareTunnelHostname != "" {
-			add(cfg.CloudflareTunnelHostname)
-		}
 		if cfg.BaseURL != "" {
 			// BaseURL is a full URL; strip scheme before re-prefixing.
 			host := strings.TrimPrefix(cfg.BaseURL, "https://")
@@ -134,8 +119,7 @@ func CORSMiddleware(next http.HandlerFunc) http.HandlerFunc {
 
 		// Allow origins matching any active tunnel hostname so the
 		// companion PWA served over /companion/ can call /api/* on the
-		// same host from a different origin (e.g. the PWA fetched via
-		// Cloudflare cached at a slightly different URL).
+		// same host from a different origin.
 		if !isAllowed {
 			for _, tunnelOrigin := range tunnelHostnamesForCSP() {
 				if origin == tunnelOrigin {
@@ -183,14 +167,13 @@ func CORSMiddleware(next http.HandlerFunc) http.HandlerFunc {
 // tunnel hostnames so the companion PWA can call /api/* from whichever
 // origin it was loaded at.
 func buildCSP() string {
-	// connect-src: self + websockets + quick-tunnel wildcard + any
-	// currently-configured named tunnel hostname.
-	connectSrc := []string{"'self'", "ws:", "wss:", "https://*.trycloudflare.com"}
+	// connect-src: self + websockets + the active tunnel hostname.
+	connectSrc := []string{"'self'", "ws:", "wss:"}
 	for _, host := range tunnelHostnamesForCSP() {
 		connectSrc = append(connectSrc, host)
 	}
-	// Retain rootlevellabs.tech for the licensing/docs sites even when
-	// the user has no named tunnel configured.
+	// Retain rootlevellabs.tech for the docs site even when no tunnel
+	// is configured.
 	connectSrc = append(connectSrc,
 		"https://rootlevellabs.tech", "https://*.rootlevellabs.tech")
 

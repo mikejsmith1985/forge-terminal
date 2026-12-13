@@ -41,8 +41,8 @@ func TestHandleTunnelOptions_ReturnsAllModes(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(resp.Options) != 4 {
-		t.Fatalf("want 4 options, got %d", len(resp.Options))
+	if len(resp.Options) != 2 {
+		t.Fatalf("want 2 options (tailscale, lan), got %d", len(resp.Options))
 	}
 	// Active must be one of the returned options.
 	found := false
@@ -105,48 +105,5 @@ func TestHandleTunnelSelect_ClearsPreference(t *testing.T) {
 	}
 	if tunnel.LoadPreference().Mode != "" {
 		t.Fatalf("preference should be cleared")
-	}
-}
-
-func TestHandleTunnelService_Methods(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPatch, "/api/tunnel/setup/service", nil)
-	rec := httptest.NewRecorder()
-	handleTunnelService(rec, req)
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("want 405 got %d", rec.Code)
-	}
-}
-
-func TestHandleTunnelService_Get(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	req := httptest.NewRequest(http.MethodGet, "/api/tunnel/setup/service", nil)
-	rec := httptest.NewRecorder()
-	handleTunnelService(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("want 200 got %d: %s", rec.Code, rec.Body.String())
-	}
-	// Response must JSON-decode to ServiceStatus shape.
-	var st tunnel.ServiceStatus
-	if err := json.NewDecoder(rec.Body).Decode(&st); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-}
-
-func TestHandleTunnelMigrateLegacy_NoConfig(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	req := httptest.NewRequest(http.MethodGet, "/api/tunnel/migrate-legacy", nil)
-	rec := httptest.NewRecorder()
-	handleTunnelMigrateLegacy(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("want 200 got %d: %s", rec.Code, rec.Body.String())
-	}
-	var resp map[string]any
-	_ = json.NewDecoder(rec.Body).Decode(&resp)
-	if resp["legacyDetected"] != false {
-		t.Fatalf("empty config should not report legacy, got %v", resp["legacyDetected"])
 	}
 }

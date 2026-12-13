@@ -2,25 +2,22 @@ package main
 
 // integration_tunnel_test.go — end-to-end sequences across the tunnel
 // HTTP surface. These tests exercise multiple handlers in one t.Run so
-// that inter-handler contracts (preference persistence, legacy
-// migration detection, CSP header composition) are verified as a
+// that inter-handler contracts (preference persistence, CSP header
+// composition) are verified as a
 // whole, not just as isolated units.
 
 import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mikejsmith1985/forge-terminal/internal/tunnel"
 )
 
 // TestIntegration_TunnelOptionsRoundTrip verifies that
-//   1. GET /api/tunnel/options returns all four modes on a clean home.
+//   1. GET /api/tunnel/options returns both modes on a clean home.
 //   2. POST /api/tunnel/select persists a preference to disk.
 //   3. GET /api/tunnel/options then reports the preference as active
 //      (since Tailscale detection will be Stopped, it falls back to
@@ -31,7 +28,6 @@ func TestIntegration_TunnelOptionsRoundTrip(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("FORGE_TUNNEL_SKIP_HARDEN", "1")
 
 	// 1. Initial GET
 	req1 := httptest.NewRequest(http.MethodGet, "/api/tunnel/options", nil)
@@ -77,92 +73,23 @@ func TestIntegration_TunnelOptionsRoundTrip(t *testing.T) {
 	}
 }
 
-// TestIntegration_CSPIncludesWizardHostname verifies that once a named
-// tunnel is recorded in state.json, the dynamic CSP builder picks it
-// up — i.e. the wizard → middleware contract holds end-to-end.
-func TestIntegration_CSPIncludesWizardHostname(t *testing.T) {
+// TestIntegration_CSPIncludesTunnelHostname verifies that the Tailscale
+// Funnel URL saved as BaseURL is allowed in the CSP connect-src, and that
+// the removed Cloudflare Quick Tunnel wildcard is no longer allowed.
+func TestIntegration_CSPIncludesTunnelHostname(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("FORGE_TUNNEL_SKIP_HARDEN", "1")
 
-	// Seed a fake wizard state by writing state.json directly — the
-	// tunnel package persists it under ~/.forge/tunnel/state.json.
-	// Created=true requires the referenced credential + config files
-	// to exist on disk, so touch those too.
-	stateDir := filepath.Join(home, ".forge", "tunnel")
-	if err := os.MkdirAll(stateDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	credPath := filepath.Join(stateDir, "11111111-2222-3333-4444-555555555555.json")
-	cfgPath := filepath.Join(stateDir, "config.yml")
-	if err := os.WriteFile(credPath, []byte("{}"), 0o600); err != nil {
-		t.Fatalf("write cred: %v", err)
-	}
-	if err := os.WriteFile(cfgPath, []byte("tunnel: x\n"), 0o600); err != nil {
-		t.Fatalf("write cfg: %v", err)
-	}
-	state := map[string]any{
-		"installed": true,
-		"loggedIn":  true,
-		"created":   true,
-		"config": map[string]any{
-			"tunnelUUID":      "11111111-2222-3333-4444-555555555555",
-			"hostname":        "forge.example.com",
-			"localPort":       8333,
-			"configPath":      cfgPath,
-			"credentialsPath": credPath,
-		},
-		"lastError": "",
-		"updatedAt": time.Now().Format(time.RFC3339),
-	}
-	b, _ := json.Marshal(state)
-	if err := os.WriteFile(filepath.Join(stateDir, "state.json"), b, 0o600); err != nil {
-		t.Fatalf("write state: %v", err)
-	}
-
-	// Build the CSP and confirm the hostname landed in connect-src.
-	csp := buildCSP()
-	if !strings.Contains(csp, "https://forge.example.com") {
-		t.Fatalf("CSP missing wizard hostname, got: %s", csp)
-	}
-	if !strings.Contains(csp, "https://*.trycloudflare.com") {
-		t.Fatalf("CSP lost Quick Tunnel wildcard, got: %s", csp)
-	}
-}
-
-// TestIntegration_MigrateLegacyDetectsOldConfig checks that a legacy
-// token-based notify_config.json is surfaced by the migration endpoint
-// when no wizard state.json exists yet.
-func TestIntegration_MigrateLegacyDetectsOldConfig(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("FORGE_TUNNEL_SKIP_HARDEN", "1")
-
-	// Seed a legacy notify config. We use the exported save helper so
-	// we don't have to worry about on-disk layout.
-	cfg := NotifyConfig{
-		TunnelProvider:           "cloudflare-named",
-		CloudflareTunnelToken:    "fake-legacy-token",
-		CloudflareTunnelHostname: "old.example.com",
-	}
-	if err := saveNotifyConfig(cfg); err != nil {
+	if err := saveNotifyConfig(NotifyConfig{BaseURL: "https://mypc.tail1234.ts.net/"}); err != nil {
 		t.Fatalf("seed notify cfg: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/tunnel/migrate-legacy", nil)
-	rec := httptest.NewRecorder()
-	handleTunnelMigrateLegacy(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("want 200 got %d: %s", rec.Code, rec.Body.String())
+	csp := buildCSP()
+	if !strings.Contains(csp, "https://mypc.tail1234.ts.net") {
+		t.Fatalf("CSP missing tunnel hostname, got: %s", csp)
 	}
-	var resp map[string]any
-	_ = json.NewDecoder(rec.Body).Decode(&resp)
-	if resp["legacyDetected"] != true {
-		t.Fatalf("expected legacyDetected=true, got %v (full: %v)", resp["legacyDetected"], resp)
-	}
-	if resp["legacyHostname"] != "old.example.com" {
-		t.Fatalf("wrong hostname echoed, got %v", resp["legacyHostname"])
+	if strings.Contains(csp, "trycloudflare.com") {
+		t.Fatalf("CSP still allows Cloudflare Quick Tunnel hosts, got: %s", csp)
 	}
 }
