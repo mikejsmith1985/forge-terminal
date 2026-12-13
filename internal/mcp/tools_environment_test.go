@@ -57,6 +57,8 @@ func buildEnvServer(t *testing.T, runner mcp.CommandRunner) *mcp.Server {
 		ProjectPath:              t.TempDir(),
 		WorkflowConfig:           workflow.WorkflowConfig{},
 		EnvironmentCommandRunner: runner,
+		// Keep jobs in a temp folder so tests never read or write the developer's real ~/.forge history.
+		EnvironmentJobStore: mcp.NewEnvironmentJobStore(t.TempDir()),
 	})
 }
 

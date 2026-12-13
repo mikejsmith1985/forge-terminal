@@ -305,16 +305,21 @@ func newEnvironmentJobsTool(jobManager *EnvironmentJobManager) ToolHandler {
 func (t *environmentJobsTool) Definition() ToolDefinition {
 	return ToolDefinition{
 		Name:        "environment_jobs",
-		Description: "List recoverable adaptive build jobs persisted for this project. Use after session resume to discover running or completed detached builds.",
+		Description: "List recoverable adaptive build jobs, newest first. Use after session resume to discover running or completed detached builds. Returns the newest 20 by default; total and has_more say whether older jobs exist.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
-			"properties": {},
+			"properties": {
+				"limit": {
+					"type": "number",
+					"description": "How many of the newest jobs to return. Defaults to 20. Fewer may be returned so the reply stays under the response size limit."
+				}
+			},
 			"required": []
 		}`),
 	}
 }
 
-func (t *environmentJobsTool) Execute(_ map[string]any) (*CallToolResult, error) {
+func (t *environmentJobsTool) Execute(args map[string]any) (*CallToolResult, error) {
 	if t.jobManager == nil {
 		return errorContent("environment job manager is not configured"), nil
 	}
@@ -322,7 +327,7 @@ func (t *environmentJobsTool) Execute(_ map[string]any) (*CallToolResult, error)
 	if listErr != nil {
 		return errorContent("listing environment jobs: " + listErr.Error()), nil
 	}
-	output, marshalErr := json.MarshalIndent(map[string]any{"jobs": jobs, "count": len(jobs)}, "", "  ")
+	output, marshalErr := marshalEnvironmentJobsPage(jobs, parseEnvironmentJobsLimit(args))
 	if marshalErr != nil {
 		return errorContent("serialising environment jobs: " + marshalErr.Error()), nil
 	}
@@ -370,7 +375,7 @@ func (t *environmentReadJobTool) Execute(args map[string]any) (*CallToolResult, 
 	if readErr != nil {
 		return errorContent("reading environment job: " + readErr.Error()), nil
 	}
-	output, marshalErr := json.MarshalIndent(map[string]any{"job": job, "log": logText}, "", "  ")
+	output, marshalErr := marshalEnvironmentJobWithLog(job, logText)
 	if marshalErr != nil {
 		return errorContent("serialising environment job: " + marshalErr.Error()), nil
 	}
