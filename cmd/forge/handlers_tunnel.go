@@ -14,31 +14,10 @@ import (
 // Global tunnel manager — one instance for the lifetime of the process.
 var tunnelMgr = &tunnel.Manager{}
 
-// buildTunnelStartConfig reads the current notify config and returns the
-// appropriate StartConfig based on the configured tunnel provider.
+// buildTunnelStartConfig returns the Tailscale Funnel settings for the
+// port Forge is listening on.
 func buildTunnelStartConfig() tunnel.StartConfig {
-	cfg, err := loadNotifyConfig()
-	if err == nil {
-		switch cfg.TunnelProvider {
-		case "tailscale":
-			return tunnel.StartConfig{
-				Mode:      tunnel.ModeTailscale,
-				LocalPort: activePort,
-			}
-		case "cloudflare-named":
-			if cfg.CloudflareTunnelToken != "" && cfg.CloudflareTunnelHostname != "" {
-				return tunnel.StartConfig{
-					Mode:     tunnel.ModePersistent,
-					Token:    cfg.CloudflareTunnelToken,
-					Hostname: cfg.CloudflareTunnelHostname,
-				}
-			}
-		}
-	}
-	return tunnel.StartConfig{
-		Mode:      tunnel.ModeEphemeral,
-		LocalPort: activePort,
-	}
+	return tunnel.StartConfig{LocalPort: activePort}
 }
 
 // ── Render API helpers ────────────────────────────────────────────────────────

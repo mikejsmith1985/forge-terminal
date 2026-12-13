@@ -467,7 +467,7 @@ func NewHandlerDirect(amSys interface{}, visionP *vision.Parser, llmDet *llm.Det
 					return true
 				}
 
-				// Allow rootlevellabs.tech and all subdomains (Cloudflare ecosystem)
+				// Allow rootlevellabs.tech and all subdomains
 				if origin == "https://rootlevellabs.tech" || (strings.HasPrefix(origin, "https://") && strings.HasSuffix(origin, ".rootlevellabs.tech")) {
 					return true
 				}

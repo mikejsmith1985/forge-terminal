@@ -1,10 +1,9 @@
 // CompanionConnectionWizard.jsx — single-flow connection setup for the
 // Forge Companion PWA.
 //
-// Step 1 ALWAYS asks the user to pick exactly ONE connection method:
+// Step 1 asks the user to pick ONE connection method.  Tailscale is the
+// only method since the Cloudflare tunnels were removed:
 //
-//   • Named Cloudflare Tunnel  (persistent — recommended)
-//   • Cloudflare Quick Tunnel  (per-session, zero setup)
 //   • Tailscale                (per-session, uses your Tailscale identity)
 //
 // Subsequent steps are rendered ONLY for the chosen method, so the user
@@ -24,9 +23,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react'
 import QRCode from 'qrcode'
 import {
-  Cloud,
   Wifi,
-  Globe,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -34,32 +31,15 @@ import {
   ExternalLink,
   Loader2,
   AlertTriangle,
-  AlertCircle,
   RefreshCw,
 } from 'lucide-react'
-import NamedTunnelSetupCard from './NamedTunnelSetupCard'
-import { buildDeepLink as buildCompanionDeepLink, getDefaultCompanionHost } from '../utils/companionUrl'
+import { buildDeepLink as buildCompanionDeepLink } from '../utils/companionUrl'
 import './CompanionConnectionWizard.css'
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
 // METHODS is the canonical list of connection methods shown in step 1.
-// Keep "named" first — it is the recommended option.
 const METHODS = [
-  {
-    id:        'named',
-    label:     'Named Cloudflare Tunnel',
-    tagline:   'Persistent — recommended for daily use',
-    Icon:      Cloud,
-    detail:    'Get a stable URL that always points to this PC. Best for daily phone use.',
-  },
-  {
-    id:        'quick',
-    label:     'Cloudflare Quick Tunnel',
-    tagline:   'Per-session — no setup needed',
-    Icon:      Globe,
-    detail:    'A throwaway URL that lasts as long as Forge is running. URL changes on every restart.',
-  },
   {
     id:        'tailscale',
     label:     'Tailscale',
@@ -106,13 +86,6 @@ export default function CompanionConnectionWizard({
   const [isPreferenceLoading, setIsPreferenceLoading] = useState(true)
   const [hasCopiedLink, setHasCopiedLink] = useState(false)
 
-  // State for Quick Tunnel install/start actions.  Separate from the
-  // tunnelStage state because these are user-triggered operations that
-  // have their own loading and error lifecycle.
-  const [isInstallingCloudflared, setIsInstallingCloudflared] = useState(false)
-  const [isStartingQuickTunnel, setIsStartingQuickTunnel] = useState(false)
-  const [quickTunnelActionError, setQuickTunnelActionError] = useState('')
-
   // ── Initial load: read persisted preference + auto-detect default ────────
   useEffect(() => {
     let cancelled = false
@@ -124,9 +97,9 @@ export default function CompanionConnectionWizard({
         const data = await response.json()
         if (cancelled) return
         // Use the explicit pref when set; otherwise fall back to the
-        // server's recommended default ("named") so a brand-new user
-        // still lands on a sensible step-1 selection.
-        const initialMethod = data.method || data.methodResolved || 'named'
+        // server's default ("tailscale") so a brand-new user still lands
+        // on a sensible step-1 selection.
+        const initialMethod = data.method || data.methodResolved || 'tailscale'
         setSelectedMethod(initialMethod)
         // If the user already had a preference saved, skip step 1 and
         // jump straight to the per-method instructions.
@@ -143,9 +116,7 @@ export default function CompanionConnectionWizard({
   }, [])
 
   // ── Live tunnel status ─────────────────────────────────────────────────────
-  // refreshTunnel is a useCallback so install/start handlers can call it
-  // directly for an immediate state update without waiting for the 6-second
-  // polling interval.
+  // refreshTunnel reads the chosen method's live state from the backend.
   const refreshTunnel = useCallback(async () => {
     if (!selectedMethod) return
     try {
@@ -194,8 +165,6 @@ export default function CompanionConnectionWizard({
 
   const handleChangeMethod = useCallback(() => {
     setCurrentStepIndex(0)
-    // Reset Quick Tunnel action state so a new method choice starts clean.
-    setQuickTunnelActionError('')
   }, [])
 
   const handleNextStep = useCallback(() => {
@@ -205,60 +174,6 @@ export default function CompanionConnectionWizard({
   const handlePrevStep = useCallback(() => {
     setCurrentStepIndex(idx => Math.max(0, idx - 1))
   }, [])
-
-  // handleInstallCloudflared — downloads cloudflared via the backend installer.
-  // On success, triggers an immediate tunnel status refresh so the UI
-  // transitions from "absent" to "configured" without waiting 6 seconds.
-  const handleInstallCloudflared = useCallback(async () => {
-    setIsInstallingCloudflared(true)
-    setQuickTunnelActionError('')
-    try {
-      const response = await fetch('/api/tunnel/setup/install', { method: 'POST' })
-      const data = await response.json()
-      if (!response.ok) {
-        setQuickTunnelActionError(data.error || `Install failed (HTTP ${response.status})`)
-        return
-      }
-      // Refresh immediately so the UI shows "configured" before the next
-      // 6-second poll fires.
-      await refreshTunnel()
-    } catch {
-      setQuickTunnelActionError('Network error — check your connection and try again.')
-    } finally {
-      setIsInstallingCloudflared(false)
-    }
-  }, [refreshTunnel])
-
-  // handleStartQuickTunnel — tells the backend to launch an ephemeral
-  // Cloudflare tunnel.  POST /api/tunnel/start defaults to quick/ephemeral
-  // mode when no named or tailscale tunnel is configured.
-  //
-  // After a successful start, we poll aggressively for 3 seconds so the UI
-  // transitions from "configured" → "starting" before the button re-enables.
-  const handleStartQuickTunnel = useCallback(async () => {
-    setIsStartingQuickTunnel(true)
-    setQuickTunnelActionError('')
-    try {
-      const response = await fetch('/api/tunnel/start', { method: 'POST' })
-      const data = await response.json()
-      if (!response.ok) {
-        setQuickTunnelActionError(data.error || `Start failed (HTTP ${response.status})`)
-        return
-      }
-      // Three rapid polls give the supervisor time to write "starting" into
-      // the ranker so the UI shows the tunnel-starting state before we
-      // release the button spinner.
-      await refreshTunnel()
-      await new Promise(resolve => setTimeout(resolve, 1200))
-      await refreshTunnel()
-      await new Promise(resolve => setTimeout(resolve, 1200))
-      await refreshTunnel()
-    } catch {
-      setQuickTunnelActionError('Network error — check your connection and try again.')
-    } finally {
-      setIsStartingQuickTunnel(false)
-    }
-  }, [refreshTunnel])
 
   // ── Render ─────────────────────────────────────────────────────────────────
   if (isPreferenceLoading) {
@@ -280,14 +195,6 @@ export default function CompanionConnectionWizard({
   }
 
   // Steps 2-N — render only the chosen method's flow.
-  //
-  // The QR code must encode the URL for the method the user actually chose.
-  // For Named Cloudflare Tunnel, derive the companion base from the tunnel
-  // URL so both the PWA load path and the forge= fragment use the cloudflare
-  // address — never a Tailscale address the user didn't select.
-  const resolvedCompanionHost = (selectedMethod === 'named' && tunnelUrl)
-    ? getDefaultCompanionHost(tunnelUrl)
-    : companionHost
 
   const stepProps = {
     currentStepIndex,
@@ -295,23 +202,15 @@ export default function CompanionConnectionWizard({
     onNextStep:              handleNextStep,
     onChangeMethod:          handleChangeMethod,
     mobileToken,
-    companionHost:           resolvedCompanionHost,
+    companionHost,
     tunnelUrl,
     tunnelStage,
     tunnelDetail,
     hasCopiedLink,
     setHasCopiedLink,
-    // Quick Tunnel action props — forwarded to QuickFlow only.
-    onInstallCloudflared:    handleInstallCloudflared,
-    onStartQuickTunnel:      handleStartQuickTunnel,
-    isInstallingCloudflared,
-    isStartingQuickTunnel,
-    quickTunnelActionError,
   }
 
   switch (selectedMethod) {
-    case 'named':     return <NamedFlow     {...stepProps} />
-    case 'quick':     return <QuickFlow     {...stepProps} />
     case 'tailscale': return <TailscaleFlow {...stepProps} />
     default:
       return <MethodPicker currentMethod="" onSelect={handleSelectMethod} />
@@ -366,241 +265,6 @@ const MethodPicker = ({ currentMethod, onSelect }) => (
 )
 
 // ── Per-Method Flows ─────────────────────────────────────────────────────────
-
-/**
- * NamedFlow — three steps after picking Named Cloudflare Tunnel:
- *   2. Run the embedded Named Tunnel wizard until it reports Healthy.
- *   3. Confirm the tunnel URL detected by the backend.
- *   4. Scan the QR code from the phone.
- */
-const NamedFlow = ({
-  currentStepIndex,
-  onPrevStep,
-  onNextStep,
-  onChangeMethod,
-  mobileToken,
-  companionHost,
-  tunnelUrl,
-  tunnelStage,
-  tunnelDetail,
-  hasCopiedLink,
-  setHasCopiedLink,
-}) => {
-  const totalSteps = 4
-
-  if (currentStepIndex === 1) {
-    const isStopped = tunnelStage === 'stopped'
-
-    const handleRestartSupervisor = async () => {
-      try {
-        await fetch('/api/tunnel/setup/restart', { method: 'POST' })
-      } catch { /* ignore — next poll will reflect new state */ }
-    }
-
-    return (
-      <StepShell
-        stepNumber={2}
-        totalSteps={totalSteps}
-        title="Set up your Named Cloudflare Tunnel"
-        helpText="Click the buttons below in order. Forge will install cloudflared, walk you through Cloudflare login, and create a stable URL. This is a one-time step — you'll never have to do it again."
-        onPrev={onChangeMethod}
-        prevLabel="Change method"
-        onNext={onNextStep}
-        nextLabel="Tunnel is healthy"
-        nextDisabled={tunnelStage !== 'healthy'}
-      >
-        <NamedTunnelSetupCard embedded={true} />
-        {tunnelStage !== 'healthy' && (
-          <p className="ccw-hint">
-            {isStopped
-              ? <AlertCircle size={12} style={{ flexShrink: 0, color: 'var(--error, #f87171)' }} />
-              : <Loader2 size={12} className="ccw-spin" />
-            }
-            {' '}
-            {isStopped ? (
-              <>
-                Tunnel supervisor stopped.{' '}
-                <button
-                  style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', padding: 0, font: 'inherit', textDecoration: 'underline' }}
-                  onClick={handleRestartSupervisor}
-                >
-                  Restart supervisor
-                </button>
-                {' '}or use <strong>Reconfigure</strong> above if setup needs to be redone.
-              </>
-            ) : (
-              <>Waiting for the tunnel to report &ldquo;healthy&rdquo; before you continue&hellip;</>
-            )}
-            {tunnelDetail && (
-              <code style={{
-                display: 'block', marginTop: 6,
-                padding: '6px 8px',
-                background: 'rgba(0,0,0,0.35)',
-                borderRadius: 4,
-                fontSize: '0.78em',
-                fontFamily: 'monospace',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-                maxHeight: 96,
-                overflowY: 'auto',
-                opacity: 0.85,
-              }}>
-                {tunnelDetail}
-              </code>
-            )}
-          </p>
-        )}
-        {/*
-          Show the QR code as soon as a tunnel URL is known — even before
-          the supervisor reports "healthy".  Phones can still scan and
-          have the PWA ready to connect the moment the tunnel comes up,
-          and the user explicitly asked for a QR on every step that has a
-          URL ("Step 2 should ALWAYS generate a QR code").
-        */}
-        {tunnelUrl && (
-          <div className="ccw-inline-qr">
-            <h4 className="ccw-inline-qr-title">Scan with your phone now</h4>
-            <p className="ccw-inline-qr-help">
-              Open your phone camera and point it at this code. The
-              companion app will be ready the moment the tunnel goes live.
-            </p>
-            <QrPanel
-              mobileToken={mobileToken}
-              companionHost={companionHost}
-              tunnelUrl={tunnelUrl}
-              hasCopiedLink={hasCopiedLink}
-              setHasCopiedLink={setHasCopiedLink}
-            />
-          </div>
-        )}
-      </StepShell>
-    )
-  }
-
-  if (currentStepIndex === 2) {
-    return (
-      <StepShell
-        stepNumber={3}
-        totalSteps={totalSteps}
-        title="Confirm your URL"
-        helpText="This is the address your phone will use. Forge filled it in for you from the tunnel above."
-        onPrev={onPrevStep}
-        onNext={onNextStep}
-        nextLabel="Show QR code"
-      >
-        <UrlDisplay url={tunnelUrl} stage={tunnelStage} detail={tunnelDetail} />
-      </StepShell>
-    )
-  }
-
-  return (
-    <StepShell
-      stepNumber={4}
-      totalSteps={totalSteps}
-      title="Scan with your phone"
-      helpText="Open your phone camera and point it at this code. Tap the link that pops up — that's it."
-      onPrev={onPrevStep}
-      onChangeMethod={onChangeMethod}
-    >
-      <QrPanel
-        mobileToken={mobileToken}
-        companionHost={companionHost}
-        tunnelUrl={tunnelUrl}
-        hasCopiedLink={hasCopiedLink}
-        setHasCopiedLink={setHasCopiedLink}
-      />
-    </StepShell>
-  )
-}
-
-/**
- * QuickFlow — steps after picking Cloudflare Quick Tunnel:
- *   2. Install cloudflared (if needed) then start the tunnel.
- *   3. Confirm URL.
- *   4. QR scan.
- */
-const QuickFlow = ({
-  currentStepIndex,
-  onPrevStep,
-  onNextStep,
-  onChangeMethod,
-  mobileToken,
-  companionHost,
-  tunnelUrl,
-  tunnelStage,
-  tunnelDetail,
-  hasCopiedLink,
-  setHasCopiedLink,
-  onInstallCloudflared,
-  onStartQuickTunnel,
-  isInstallingCloudflared,
-  isStartingQuickTunnel,
-  quickTunnelActionError,
-}) => {
-  const totalSteps = 4
-
-  if (currentStepIndex === 1) {
-    return (
-      <StepShell
-        stepNumber={2}
-        totalSteps={totalSteps}
-        title="Start your throwaway URL"
-        helpText={`A Cloudflare Quick Tunnel gives you a free throwaway URL that lasts as long as Forge is running. The URL changes on every restart. Click "Start Quick Tunnel" below — it takes about 10 seconds.`}
-        onPrev={onChangeMethod}
-        prevLabel="Change method"
-        onNext={onNextStep}
-        nextLabel="URL is ready"
-        nextDisabled={tunnelStage !== 'healthy'}
-      >
-        <QuickTunnelStatus
-          stage={tunnelStage}
-          detail={tunnelDetail}
-          url={tunnelUrl}
-          isInstalling={isInstallingCloudflared}
-          isStarting={isStartingQuickTunnel}
-          actionError={quickTunnelActionError}
-          onInstall={onInstallCloudflared}
-          onStart={onStartQuickTunnel}
-        />
-      </StepShell>
-    )
-  }
-
-  if (currentStepIndex === 2) {
-    return (
-      <StepShell
-        stepNumber={3}
-        totalSteps={totalSteps}
-        title="Confirm your URL"
-        helpText="Quick tunnel URLs change every time Forge restarts — that's normal. Use this URL for now."
-        onPrev={onPrevStep}
-        onNext={onNextStep}
-        nextLabel="Show QR code"
-      >
-        <UrlDisplay url={tunnelUrl} stage={tunnelStage} detail={tunnelDetail} />
-      </StepShell>
-    )
-  }
-
-  return (
-    <StepShell
-      stepNumber={4}
-      totalSteps={totalSteps}
-      title="Scan with your phone"
-      helpText="Open your phone camera and point it at this code. Tap the link that pops up to connect."
-      onPrev={onPrevStep}
-      onChangeMethod={onChangeMethod}
-    >
-      <QrPanel
-        mobileToken={mobileToken}
-        companionHost={companionHost}
-        tunnelUrl={tunnelUrl}
-        hasCopiedLink={hasCopiedLink}
-        setHasCopiedLink={setHasCopiedLink}
-      />
-    </StepShell>
-  )
-}
 
 /**
  * TailscaleFlow — three steps after picking Tailscale.
@@ -751,127 +415,6 @@ const UrlDisplay = ({ url, stage, detail }) => {
         <span className={`ccw-stage ccw-stage-${stage}`}>{stage}</span>
       </div>
       {detail && <p className="ccw-url-detail">{detail}</p>}
-    </div>
-  )
-}
-
-/**
- * QuickTunnelStatus — shows the correct state for the Quick Tunnel flow.
- *
- * States and what the user sees:
- *   absent     — cloudflared not installed → "Install cloudflared" button
- *   configured — binary present, tunnel not running → "Start Quick Tunnel" button
- *   stopped    — same as configured (process exited cleanly)
- *   starting   — supervisor spawned, probe not yet succeeded → spinner
- *   healthy    — tunnel up and URL available → success
- *   degraded   — probes failing → error + "Try again" button
- */
-const QuickTunnelStatus = ({ stage, detail, url, isInstalling, isStarting, actionError, onInstall, onStart }) => {
-  const errorBanner = actionError && (
-    <div className="ccw-error" role="alert">
-      <AlertTriangle size={12} /> {actionError}
-    </div>
-  )
-
-  if (stage === 'absent') {
-    return (
-      <div className="ccw-status-group">
-        {errorBanner}
-        <div className="ccw-status ccw-status-warn">
-          <AlertTriangle size={14} />
-          <div>
-            <strong>cloudflared is not installed.</strong>
-            <p>
-              Forge needs a small helper program called "cloudflared" to create your tunnel URL.
-              Click Install below — it downloads automatically and takes about 30 seconds.
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          className="ccw-btn ccw-btn-primary ccw-status-action"
-          onClick={onInstall}
-          disabled={isInstalling}
-        >
-          {isInstalling
-            ? <><Loader2 size={12} className="ccw-spin" /> Installing cloudflared…</>
-            : <>Install cloudflared</>
-          }
-        </button>
-      </div>
-    )
-  }
-
-  if (stage === 'healthy' && url) {
-    return (
-      <div className="ccw-status ccw-status-ok">
-        <Check size={14} />
-        <div><strong>Quick Tunnel is up!</strong> Your URL is ready — click "URL is ready" below.</div>
-      </div>
-    )
-  }
-
-  if (stage === 'starting') {
-    return (
-      <div className="ccw-status ccw-status-pending">
-        <Loader2 size={14} className="ccw-spin" />
-        <div>
-          <strong>Starting your Quick Tunnel…</strong>
-          <p>{detail || 'Cloudflare is assigning a temporary URL. This takes 5-15 seconds.'}</p>
-        </div>
-      </div>
-    )
-  }
-
-  if (stage === 'degraded') {
-    return (
-      <div className="ccw-status-group">
-        {errorBanner}
-        <div className="ccw-status ccw-status-warn">
-          <AlertTriangle size={14} />
-          <div>
-            <strong>The tunnel ran into a problem.</strong>
-            <p>{detail || 'Something went wrong. Try starting the tunnel again.'}</p>
-          </div>
-        </div>
-        <button
-          type="button"
-          className="ccw-btn ccw-btn-primary ccw-status-action"
-          onClick={onStart}
-          disabled={isStarting}
-        >
-          {isStarting
-            ? <><Loader2 size={12} className="ccw-spin" /> Starting…</>
-            : <><RefreshCw size={12} /> Try again</>
-          }
-        </button>
-      </div>
-    )
-  }
-
-  // Stage is 'configured' or 'stopped' — cloudflared is installed but the
-  // tunnel is not running.  The user must click a button to start it.
-  return (
-    <div className="ccw-status-group">
-      {errorBanner}
-      <div className="ccw-status ccw-status-pending">
-        <Loader2 size={14} className="ccw-spin" />
-        <div>
-          <strong>cloudflared is installed and ready.</strong>
-          <p>Click the button below to get your URL. It takes about 10 seconds.</p>
-        </div>
-      </div>
-      <button
-        type="button"
-        className="ccw-btn ccw-btn-primary ccw-status-action"
-        onClick={onStart}
-        disabled={isStarting}
-      >
-        {isStarting
-          ? <><Loader2 size={12} className="ccw-spin" /> Starting…</>
-          : <>Start Quick Tunnel</>
-        }
-      </button>
     </div>
   )
 }

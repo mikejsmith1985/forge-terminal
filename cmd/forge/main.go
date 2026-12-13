@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -20,7 +19,6 @@ import (
 	"github.com/mikejsmith1985/forge-terminal/internal/storage"
 	"github.com/mikejsmith1985/forge-terminal/internal/terminal"
 	"github.com/mikejsmith1985/forge-terminal/internal/terminal/vision"
-	"github.com/mikejsmith1985/forge-terminal/internal/tunnel"
 	"github.com/mikejsmith1985/forge-terminal/internal/updater"
 	"os"
 	"os/exec"
@@ -319,11 +317,6 @@ func main() {
 		fileServer.ServeHTTP(wrapped, r)
 	})
 
-	// /api/ping must register BEFORE the catch-all "/" handler so the
-	// named-tunnel supervisor's probe (https://<hostname>/api/ping) reaches
-	// a real 200 instead of falling into the desktop-UI auth challenge.
-	registerPingHandler()
-
 	// Mobile-first redirect: a phone hitting the bare URL is redirected to
 	// the Companion PWA before any auth check happens.  Only the root /
 	// and /index.html paths trigger a redirect — assets and named routes
@@ -393,7 +386,7 @@ func main() {
 	http.HandleFunc("/api/notify/pending", WrapWithMiddleware(handleNotifyPending))
 	http.HandleFunc("/api/notify/inbound/poll", WrapWithMiddleware(handleNotifyInboundPoll))
 
-	// Cloudflare tunnel management API
+	// Tailscale Funnel management API
 	http.HandleFunc("/api/tunnel/status", WrapWithMiddleware(handleTunnelStatus))
 	http.HandleFunc("/api/tunnel/start", WrapWithMiddleware(handleTunnelStart))
 	http.HandleFunc("/api/tunnel/stop", WrapWithMiddleware(handleTunnelStop))
@@ -407,23 +400,9 @@ func main() {
 	http.HandleFunc("/api/project/release-jobs", WrapWithMiddleware(handleProjectReleaseJobs))
 	http.HandleFunc("/api/project/create", WrapWithMiddleware(handleProjectCreate))
 
-	// Setup wizard
-	http.HandleFunc("/setup", WrapWithMiddleware(handleSetupWizard))
-	http.HandleFunc("/api/setup/check", WrapWithMiddleware(handleSetupCheck))
-	http.HandleFunc("/api/setup/install-cloudflared", WrapWithMiddleware(handleSetupInstallCloudflared))
-	http.HandleFunc("/api/setup/activate", WrapWithMiddleware(handleSetupActivate))
-	http.HandleFunc("/api/tunnel/setup/install", WrapWithMiddleware(handleTunnelSetupInstall))
-	http.HandleFunc("/api/tunnel/setup/login", WrapWithMiddleware(handleTunnelSetupLogin))
-	http.HandleFunc("/api/tunnel/setup/login/status", WrapWithMiddleware(handleTunnelSetupLoginStatus))
-	http.HandleFunc("/api/tunnel/setup/login/cancel", WrapWithMiddleware(handleTunnelSetupLoginCancel))
-	http.HandleFunc("/api/tunnel/setup/zones", WrapWithMiddleware(handleTunnelSetupZones))
-	http.HandleFunc("/api/tunnel/setup/create", WrapWithMiddleware(handleTunnelSetupCreate))
-	http.HandleFunc("/api/tunnel/setup/status", WrapWithMiddleware(handleTunnelSetupStatus))
-	http.HandleFunc("/api/tunnel/setup/service", WrapWithMiddleware(handleTunnelService))
-	http.HandleFunc("/api/tunnel/setup/restart", WrapWithMiddleware(handleTunnelSetupRestart))
+	// Ranked remote-access options (Tailscale Funnel, LAN)
 	http.HandleFunc("/api/tunnel/options", WrapWithMiddleware(handleTunnelOptions))
 	http.HandleFunc("/api/tunnel/select", WrapWithMiddleware(handleTunnelSelect))
-	http.HandleFunc("/api/tunnel/migrate-legacy", WrapWithMiddleware(handleTunnelMigrateLegacy))
 
 	// WSL detection API
 	http.HandleFunc("/api/wsl/detect", WrapWithMiddleware(handleWSLDetect))
@@ -693,7 +672,7 @@ func main() {
 
 	log.Printf("🔥 Forge Terminal starting at http://%s (PID: %d)", addr, os.Getpid())
 
-	// Auto-start cloudflared tunnel if configured or hosted mode is active
+	// Auto-start Tailscale Funnel if configured or hosted mode is active
 	go func() {
 		cfg, err := loadNotifyConfig()
 		shouldStartTunnel := (err == nil && cfg.TunnelAutoStart) || hostedCfg.TunnelAutoStart
@@ -701,17 +680,8 @@ func main() {
 			if startErr := tunnelMgr.Start(buildTunnelStartConfig(), onTunnelURL); startErr != nil {
 				log.Printf("[Tunnel] Auto-start failed: %v", startErr)
 			} else {
-				log.Printf("[Tunnel] Auto-started cloudflared on port %d", activePort)
+				log.Printf("[Tunnel] Auto-started Tailscale Funnel on port %d", activePort)
 			}
-		}
-		// Auto-start the Named Tunnel supervisor if the setup wizard has been
-		// completed AND the user's preference is "named" or unset (auto-pick).
-		// Guard: only start if the user has not explicitly chosen a different mode
-		// (e.g. Tailscale) — we should not expose Forge publicly against their will.
-		pref := tunnel.LoadPreference()
-		shouldStartNamed := pref.Mode == string(tunnel.ModeIDNamed) || pref.Mode == ""
-		if shouldStartNamed {
-			startNamedSupervisorIfConfigured(context.Background())
 		}
 		// Auto-start ntfy inbound poller if transport=ntfy and topic is set
 		if err == nil && (cfg.Transport == "ntfy" || cfg.Transport == "") && cfg.NtfyInboundTopic != "" {
@@ -1098,7 +1068,7 @@ func handleWSLDetect(w http.ResponseWriter, r *http.Request) {
 }
 
 // printLocalNetworkURLs logs the LAN access URLs for hosted mode so users can
-// bookmark a stable address without waiting for Cloudflare tunnel output.
+// bookmark a stable address without waiting for the tunnel to start.
 func printLocalNetworkURLs(port int, token string) {
 	ifaces, err := net.Interfaces()
 	if err != nil {

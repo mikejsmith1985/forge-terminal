@@ -1,21 +1,12 @@
 // Package tunnel — health state machine and capability ranking.
 //
 // This file introduces a unified model for describing every way Forge can
-// expose itself to a mobile device (Cloudflare Named Tunnel, Tailscale
-// Funnel, Cloudflare Quick Tunnel, bare LAN). Each mode is wrapped in a
-// HealthState and ranked by actual health — not merely by whether a
-// config file exists on disk.
-//
-// The key insight from the v7.6.29 plan rubber-duck review: a broken
-// Named Tunnel (cert expired, DNS unresolved, binary removed) would score
-// as "best" if ranking were based on `configured` alone, leaving the user
-// stuck on a dead URL with no obvious way to repair.
+// expose itself to a mobile device (Tailscale Funnel, bare LAN). Each mode
+// is wrapped in a HealthState and ranked by actual health — not merely by
+// whether its prerequisites exist on disk.
 package tunnel
 
 import (
-	"context"
-	"fmt"
-	"net/http"
 	"sync"
 	"time"
 )
@@ -26,9 +17,7 @@ import (
 type ModeID string
 
 const (
-	ModeIDNamed     ModeID = "named"     // Cloudflare Named Tunnel (stable HTTPS, user domain)
 	ModeIDTailscale ModeID = "tailscale" // Tailscale Funnel (stable, requires phone app)
-	ModeIDQuick     ModeID = "quick"     // Cloudflare Quick Tunnel (rotating *.trycloudflare.com)
 	ModeIDLAN       ModeID = "lan"       // Bare LAN IP (same-network only)
 )
 
@@ -86,9 +75,7 @@ type HealthState struct {
 	// URL is the public URL this mode would present if it were active.
 	// Empty string when Stage is Absent.
 	//
-	// - Named:     https://forge.<user-domain>
 	// - Tailscale: https://<device>.<tailnet>.ts.net  (when Funnel enabled)
-	// - Quick:     https://<random>.trycloudflare.com
 	// - LAN:       http://<local-ip>:<port>
 	URL string `json:"url,omitempty"`
 
@@ -101,7 +88,7 @@ type HealthState struct {
 	LastCheckAt *time.Time `json:"lastCheckAt,omitempty"`
 
 	// RecoveryHint is an actionable next step the UI can show as a button.
-	// Examples: "Install cloudflared", "Log in again", "Restart tunnel".
+	// Examples: "Install Tailscale", "Open the Tailscale app and sign in".
 	RecoveryHint string `json:"recoveryHint,omitempty"`
 }
 
@@ -132,15 +119,10 @@ func (h HealthState) rankScore() int {
 }
 
 // modePreference breaks ties between modes of equal health (e.g. both
-// Healthy). Named > Tailscale > Quick > LAN, because that mirrors
-// "works from anywhere + least phone-side setup".
+// Healthy). Tailscale > LAN, because Tailscale works from anywhere.
 func modePreference(m ModeID) int {
 	switch m {
-	case ModeIDNamed:
-		return 4
 	case ModeIDTailscale:
-		return 3
-	case ModeIDQuick:
 		return 2
 	case ModeIDLAN:
 		return 1
@@ -231,42 +213,4 @@ func less(a, b HealthState) bool {
 		return sa > sb
 	}
 	return modePreference(a.Mode) > modePreference(b.Mode)
-}
-
-// ProbeHTTP is a shared health probe used by the Named and Quick
-// supervisors. It issues a GET against `<url>/api/ping` and returns nil
-// on 2xx/3xx responses, an error otherwise.
-//
-// The caller is responsible for setting a deadline on ctx — ProbeHTTP
-// intentionally does not impose its own timeout so the external probe
-// (8 s, to survive slow Cloudflare TLS round-trips) and the local
-// fallback probe (2 s, plenty for loopback) can use different budgets
-// without duplicating this function.
-//
-// The endpoint choice matters: /api/ping is unauthenticated, cheap, and
-// proxied through the same handler tree as /api/mobile/*, so a 200 here
-// is a meaningful proof that end-to-end routing works — not just that
-// cloudflared opened a local socket.
-func ProbeHTTP(ctx context.Context, url string) error {
-	if url == "" {
-		return fmt.Errorf("empty URL")
-	}
-
-	probeURL := url + "/api/ping"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
-	if err != nil {
-		return fmt.Errorf("build probe request: %w", err)
-	}
-
-	client := &http.Client{}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("probe %s: %w", probeURL, err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("probe %s returned HTTP %d", probeURL, resp.StatusCode)
-	}
-	return nil
 }

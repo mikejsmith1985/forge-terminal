@@ -15,7 +15,7 @@ func nopHandler(w http.ResponseWriter, r *http.Request) {
 
 // --- SecureHeaders tests ---
 
-func TestSecureHeaders_CSPIncludesTunnelDomains(t *testing.T) {
+func TestSecureHeaders_CSPAllowsWebSockets(t *testing.T) {
 	handler := SecureHeaders(http.HandlerFunc(nopHandler))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
@@ -26,8 +26,8 @@ func TestSecureHeaders_CSPIncludesTunnelDomains(t *testing.T) {
 	if !strings.Contains(csp, "wss:") {
 		t.Errorf("CSP missing wss: directive, got: %s", csp)
 	}
-	if !strings.Contains(csp, "https://*.trycloudflare.com") {
-		t.Errorf("CSP missing trycloudflare.com tunnel domain, got: %s", csp)
+	if strings.Contains(csp, "trycloudflare.com") {
+		t.Errorf("CSP still allows removed Cloudflare Quick Tunnel hosts, got: %s", csp)
 	}
 }
 

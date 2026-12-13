@@ -31,7 +31,6 @@ import {
   isStaleCompanionHost,
   buildDeepLink,
 } from '../utils/companionUrl.js'
-import NamedTunnelSetupCard from './NamedTunnelSetupCard'
 import ConnectionSetupCard from './ConnectionSetupCard'
 import CompanionConnectionWizard from './CompanionConnectionWizard'
 
@@ -102,7 +101,7 @@ const CompanionAccessCard = () => {
 
   /**
    * autoDetectTunnelUrl — queries /api/tunnel/options on mount and fills
-   * tunnelUrl + companionHost from the active named tunnel URL.  Only runs
+   * tunnelUrl + companionHost from the active tunnel URL.  Only runs
    * when the stored tunnelUrl is still a localhost value (the factory default)
    * so it never overwrites a URL the user has intentionally entered.
    */
@@ -115,10 +114,8 @@ const CompanionAccessCard = () => {
       const response = await fetch('/api/tunnel/options')
       if (!response.ok) return
       const tunnelData = await response.json()
-      // Prefer the named tunnel URL; fall back to whatever mode is active.
-      const namedOption  = tunnelData.options?.find(opt => opt.mode === 'named' && opt.url)
       const activeOption = tunnelData.options?.find(opt => opt.mode === tunnelData.active && opt.url)
-      const detectedUrl  = namedOption?.url || activeOption?.url
+      const detectedUrl  = activeOption?.url
       if (!detectedUrl) return
       setTunnelUrl(detectedUrl)
       setCompanionHost(getDefaultCompanionHost(detectedUrl))
@@ -277,8 +274,7 @@ const DisabledView = ({ onEnable, isTogglePending }) => (
  * EnabledView — the main body rendered when mobile access is on.
  *
  * Flow:
- *   1. Cloudflare Tunnel — embedded NamedTunnelSetupCard drives setup or
- *      shows "Your tunnel is live" when already configured.
+ *   1. Connection wizard — confirms Tailscale is signed in.
  *   2. Forge URL — auto-detected from the active tunnel; editable override.
  *   3. QR code — encodes the companion deep-link; scan with iPhone to connect.
  *
@@ -433,7 +429,7 @@ const InstructionsBlock = () => (
       <Info size={14} /> What you'll need
     </h4>
     <ol>
-      <li>A way to reach this PC from your phone — Tailscale IP or a free Cloudflare tunnel</li>
+      <li>A way to reach this PC from your phone — Tailscale on both devices</li>
       <li>Enable mobile access on this card</li>
       <li>Scan the QR code that appears — done!</li>
     </ol>

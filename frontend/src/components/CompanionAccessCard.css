@@ -366,20 +366,6 @@
   font-size: 11px;
 }
 
-/* A block-level code snippet for the cloudflared command */
-.cac-method-command {
-  display: block;
-  background: rgba(0,0,0,0.3);
-  border: 1px solid var(--border, #30363d);
-  border-radius: 4px;
-  padding: 5px 8px;
-  margin: 5px 0 4px;
-  font-size: 11px;
-  color: var(--accent-hover, #58a6ff);
-  white-space: nowrap;
-  overflow-x: auto;
-}
-
 .cac-inline-link {
   display: inline;
   font-size: 11px;

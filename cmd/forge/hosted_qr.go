@@ -23,12 +23,11 @@ func BuildHostedURL(baseURL, token string) string {
 //
 // Why the hash fragment:
 //   - It never traverses the network (browsers don't send it to servers),
-//     so the token isn't captured in Cloudflare / Render access logs.
+//     so the token isn't captured in proxy or Render access logs.
 //   - A page refresh inside the companion keeps the credentials alive
 //     without needing a second QR scan.
 //
-// tunnelURL should be a bare origin ("https://forge.example.com" or
-// "https://abc.trycloudflare.com") — not already suffixed with a path.
+// tunnelURL should be a bare origin (e.g. "https://mypc.tail1234.ts.net") — not already suffixed with a path.
 // Empty tunnelURL returns "" so callers can fall back to plain QR.
 func BuildCompanionDeepLink(tunnelURL, token string) string {
 	if tunnelURL == "" {

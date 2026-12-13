@@ -1,13 +1,13 @@
 // ConnectionSetupCard.jsx — v7.6.29 unified mobile-access UI.
 //
-// One card lists all four tunnel modes returned by GET /api/tunnel/options
+// One card lists both tunnel modes (Tailscale, LAN) returned by GET /api/tunnel/options
 // with their live health state. The user can override the ranker's pick
 // by clicking "Set as default" on any mode in Configured/Healthy state,
 // which writes to ~/.forge/tunnel/preference.json via POST /api/tunnel/select.
 //
 // Backend contract:
 //   GET  /api/tunnel/options  → { active, preference: {mode}, options: [HealthState...] }
-//   POST /api/tunnel/select   → { mode: "" | "named" | "tailscale" | "quick" | "lan" }
+//   POST /api/tunnel/select   → { mode: "" | "tailscale" | "lan" }
 //
 // HealthState shape (from internal/tunnel/health.go):
 //   { Mode, Stage, Detail, URL, LastProbed, RecoveryHint }
@@ -31,17 +31,9 @@ import {
 } from 'lucide-react'
 
 const MODE_META = {
-  named: {
-    label: 'Named Cloudflare Tunnel',
-    hint: 'Stable hostname — recommended for daily use.',
-  },
   tailscale: {
     label: 'Tailscale Funnel',
     hint: 'Uses your existing Tailscale identity.',
-  },
-  quick: {
-    label: 'Quick Tunnel',
-    hint: 'Zero-setup fallback — URL rotates each restart.',
   },
   lan: {
     label: 'Local Network',
