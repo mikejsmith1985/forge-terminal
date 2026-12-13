@@ -10,31 +10,15 @@ const mockFetch = vi.fn()
 global.fetch = mockFetch
 
 const OPTIONS_RESPONSE = {
-  active: 'named',
+  active: 'tailscale',
   preference: { mode: '' },
   options: [
     {
-      mode: 'named',
-      stage: 'healthy',
-      detail: 'forge.example.com',
-      url: 'https://forge.example.com',
-      lastProbed: '2026-05-01T00:00:00Z',
-      recoveryHint: '',
-    },
-    {
-      mode: 'quick',
-      stage: 'configured',
-      detail: 'trycloudflare fallback',
-      url: '',
-      lastProbed: '',
-      recoveryHint: '',
-    },
-    {
       mode: 'tailscale',
-      stage: 'stopped',
-      detail: 'tailscale not running',
-      url: '',
-      lastProbed: '',
+      stage: 'healthy',
+      detail: 'mypc.tail1234.ts.net',
+      url: 'https://mypc.tail1234.ts.net',
+      lastProbed: '2026-05-01T00:00:00Z',
       recoveryHint: '',
     },
     {
@@ -70,10 +54,10 @@ describe('ConnectionSetupCard', () => {
     expect(screen.getByText(/scanning tunnels/i)).toBeInTheDocument()
 
     // Active mode surfaces.
-    expect(await screen.findByText('Named Cloudflare Tunnel')).toBeInTheDocument()
-    expect(screen.getByText('https://forge.example.com')).toBeInTheDocument()
-    // "Other ways" toggle lists the remaining 3.
-    expect(screen.getByText(/other ways to connect \(3\)/i)).toBeInTheDocument()
+    expect(await screen.findByText('Tailscale Funnel')).toBeInTheDocument()
+    expect(screen.getByText('https://mypc.tail1234.ts.net')).toBeInTheDocument()
+    // "Other ways" toggle lists the remaining one.
+    expect(screen.getByText(/other ways to connect \(1\)/i)).toBeInTheDocument()
   })
 
   it('reveals the other modes when the expander is clicked', async () => {
@@ -83,9 +67,8 @@ describe('ConnectionSetupCard', () => {
     const expander = await screen.findByText(/other ways to connect/i)
     fireEvent.click(expander)
 
-    expect(screen.getByText('Quick Tunnel')).toBeInTheDocument()
-    expect(screen.getByText('Tailscale Funnel')).toBeInTheDocument()
     expect(screen.getByText('Local Network')).toBeInTheDocument()
+    expect(screen.queryByText(/Cloudflare|Quick Tunnel/i)).not.toBeInTheDocument()
   })
 
   it('POSTs /api/tunnel/select when Make default is clicked', async () => {
@@ -104,10 +87,9 @@ describe('ConnectionSetupCard', () => {
     fireEvent.click(expander)
 
     const makeDefaultButtons = screen.getAllByRole('button', { name: /make default/i })
-    // Quick (configured) + LAN (configured) both qualify; Tailscale is
-    // stopped so its button is not rendered.
-    expect(makeDefaultButtons.length).toBe(2)
-    fireEvent.click(makeDefaultButtons[1]) // LAN
+    // LAN (configured) is the only non-active mode, so one button.
+    expect(makeDefaultButtons.length).toBe(1)
+    fireEvent.click(makeDefaultButtons[0]) // LAN
 
     await waitFor(() => {
       expect(mockFetch).toHaveBeenCalledWith(

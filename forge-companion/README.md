@@ -8,18 +8,14 @@ sessions from any phone — no app store required, just scan a QR code.
 ## What you need
 
 - **Forge Terminal v7.6.0+** running on your desktop
-- **A Cloudflare Tunnel link** so your phone can reach your computer (free — see Step 1 below)
-- **Forge Companion subscription** (enable it from the Forge Companion card in the sidebar)
+- **Tailscale** on your PC and your phone so your phone can reach your computer (free — see Step 1 below)
+- **Mobile access turned on** (a free switch on the Forge Companion card in the sidebar)
 
 ---
 
 ## Quick Start — 5 easy steps
 
 ### Step 1 — Connect your phone to your PC
-
-Pick whichever option applies to you:
-
-**Option A — Tailscale (recommended if you already have it)**
 
 Both your PC and phone must be on the same Tailscale network (tailnet).
 
@@ -33,29 +29,15 @@ That's it. No extra software needed — skip to Step 2.
 
 ---
 
-**Option B — Cloudflare Tunnel (free, works without Tailscale)**
-
-Install [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) and run:
-
-```
-cloudflared tunnel --url http://localhost:3005
-```
-
-It prints a link like `https://abc123.trycloudflare.com`. **Copy that link.**
-
-> **Note:** This URL changes every time you restart cloudflared.
-
----
-
 ### Step 2 — Enable mobile access
 
 Click the **Forge Companion** card in the Forge sidebar and click **Enable Mobile Access**.
 
 ---
 
-### Step 3 — Paste your tunnel link
+### Step 3 — Paste your Forge URL
 
-Paste the link from Step 1 into the **"Your public Forge URL"** box in the card.
+Paste the URL from Step 1 into the **"Your public Forge URL"** box in the card.
 
 ---
 
@@ -85,8 +67,6 @@ For the best experience, save it like a real app:
 
 **"Could not reach Forge" (Tailscale)** — Make sure both your PC and phone are on the same tailnet and Tailscale is running on both. Try opening `http://100.x.x.x:3005` in your phone's browser to confirm connectivity before scanning the QR.
 
-**"Could not reach Forge" (Cloudflare Tunnel)** — Make sure your tunnel is still running (`cloudflared tunnel --url ...`) and paste the current tunnel URL. Tunnel URLs change each time you restart cloudflared.
-
 **"Invalid token"** — Click the Forge Companion card in the sidebar and tap **Copy** next to the Mobile Token. Paste it manually in the app's token field.
 
 **Blank screen after connecting** — Go back to the Sessions list and tap Refresh.
@@ -100,7 +80,7 @@ the companion is **bundled inside the Forge Terminal binary** and served automat
 `http://<your-forge-url>/companion/` — no external hosting required.
 
 To self-host on a separate server, copy `index.html`, `manifest.json`, and `sw.js` to any
-static web host (GitHub Pages, Netlify, Cloudflare Pages, etc.) and enter that URL in the
+static web host (GitHub Pages, Netlify, etc.) and enter that URL in the
 **Advanced settings** section of the Forge Companion card.
 
 ---

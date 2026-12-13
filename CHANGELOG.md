@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- **Cloudflare is gone from Forge** — the Named Cloudflare Tunnel and Cloudflare Quick Tunnel options are removed from the Forge Companion card, along with the cloudflared installer, the Cloudflare login and domain picker, the Windows tunnel service, the `/setup` cloudflared wizard, and their API routes (`/api/tunnel/setup/*`, `/api/setup/*`, `/api/tunnel/migrate-legacy`, `/api/ping`). Phones now reach Forge over Tailscale or the local network. A Companion choice saved as "named" or "quick" is treated as unset and falls back to Tailscale. Files left in `~/.forge/tunnel/` and `~/.forge/bin/cloudflared` by older versions are no longer read and are safe to delete.
+- **The Cloudflare license worker, R2 uploads and wrangler config are removed** — the release script no longer uploads binaries to R2 and no longer needs `wrangler`. The unused `wrangler.jsonc` / `open-next.config.ts` scaffolding and their npm packages are gone.
+
+### Changed
+- **Update checks go straight to GitHub** — Forge used to ask the Cloudflare license worker for the latest version first. It now asks GitHub directly and reuses the answer for five minutes, so the 30-second update check stays inside GitHub's hourly limit.
+
 ## [7.26.2] - 2026-12-13
 
 ---
