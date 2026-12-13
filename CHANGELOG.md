@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`environment_jobs` returns valid JSON however many build jobs are saved** — every MCP tool reply is cut at 50 KiB, and once a PC had saved roughly 100+ detached build jobs the job list went past that and was cut mid-document, so no client could read it. `environment_jobs` now returns the newest 20 jobs by default (pass `limit` for more), and adds `total` and `has_more` so you can tell older jobs exist. It also drops jobs from the end of the list until the reply fits, rather than letting it be cut. `environment_read_job` keeps the end of a very long log and trims its start the same way. The environment tool tests now use a temporary job folder, so they no longer read the developer's real `~/.forge` job history.
+
 ## [7.26.1] - 2026-12-13
 
 ---
