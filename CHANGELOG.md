@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- **The Spec Kit (SDD) dashboard is gone** — the phase rail under the terminal, the Approve / Reject / Clarify bar, the phase report card, the "what to do next" prompt and the "install the SDD hook" banner have been removed. Spec Kit commands still run as normal in the terminal.
+
+### Changed
+- **Tab isolation has its own slim strip** — the "⑂ Isolate this tab" button, the "worktree: <branch>" badge and the "another tab is already working in this repository" offer used to live inside the SDD dashboard. They now sit in a thin strip under the terminal that appears once the tab is attached to a repository, and work exactly as before.
+
 ## [7.26.1] - 2026-12-13
 
 ---

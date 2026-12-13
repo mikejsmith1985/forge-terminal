@@ -1,4 +1,4 @@
-// Decides which JSON frames on the terminal socket belong to the dashboard, not the terminal.
+// Decides which JSON frames on the terminal socket belong to the app's panels, not the terminal.
 //
 // The backend pushes dashboard control messages down the same WebSocket that
 // carries terminal output. The terminal component must hand those up to the app
@@ -7,7 +7,11 @@
 // silently dropped the way the specs/013 worktree offer and the specs/014
 // change brief were.
 
-/** Message types the backend pushes for the SDD dashboard and the change brief panel. */
+/**
+ * Message types the backend pushes for the tab isolation strip and the change brief panel.
+ * SDD_PHASE_GATE has no panel any more, but the backend may still send it, so it stays listed
+ * to keep it off the terminal screen.
+ */
 export const DASHBOARD_CONTROL_MESSAGE_TYPES = Object.freeze([
   'SDD_PHASE_GATE',
   'SDD_PHASE_STATUS',

@@ -4,7 +4,7 @@ import { arrayMove, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { Moon, Sun, Plus, Minus, Power, Settings, Palette, PanelLeft, PanelRight, Download, Folder, Command, Wrench, Plug, Tag, MessageCircle, Clock, BookOpen, QrCode, Menu, X, Lock, RefreshCw } from 'lucide-react';
 import ErrorBoundary from './components/ErrorBoundary'
 import ForgeTerminal from './components/ForgeTerminal'
-import SddDashboard from './components/SddDashboard'
+import TabIsolationBar from './components/TabIsolationBar'
 import ForgeAssist from './components/ForgeAssist'
 import CommandCards from './components/CommandCards'
 import CommandModal from './components/CommandModal'
@@ -35,7 +35,7 @@ import VaultPanel from './components/VaultPanel'
 import { ToastContainer, useToast } from './components/Toast'
 import { themes, themeOrder, applyTheme } from './themes'
 import { useTabManager } from './hooks/useTabManager'
-import { useSddGate } from './hooks/useSddGate'
+import { useTabIsolation } from './hooks/useTabIsolation'
 import { useChangeBrief } from './hooks/useChangeBrief'
 import ChangeBriefPanel from './components/ChangeBriefPanel'
 import { useDevMode } from './hooks/useDevMode'
@@ -442,35 +442,16 @@ function App() {
     return activeTabId ? terminalRefs.current[activeTabId] : null;
   }, [activeTabId]);
 
-  // SDD phase orchestrator (specs/003): the decision-card gate for the active session.
-  const sddGate = useSddGate({ activeSessionId: activeTabId });
-  // The change brief for this tab. Separate from the gate card because a
-  // brief explains work already done, while a gate asks permission to proceed.
+  // Per-tab isolation (specs/011, 013): binds the active tab to its repository and lets the
+  // developer opt in to running it in its own git worktree.
+  const showIsolationNotice = useCallback((notice) => addToast(notice, 'info', 6000), [addToast]);
+  const tabIsolation = useTabIsolation({
+    activeSessionId: activeTabId,
+    repoRoot: activeTab?.currentDirectory || null,
+    onNotice: showIsolationNotice,
+  });
+  // The change brief for this tab: explains work already done (specs/014).
   const changeBrief = useChangeBrief({ activeSessionId: activeTabId });
-
-  // Bind the active session + its repo to the SDD pipeline once the working directory is
-  // known. The backend resolves the active feature from .specify/feature.json and returns
-  // 409 for repos not running a Spec Kit pipeline, so this is safe to call broadly.
-  const lastSddBindRef = useRef(null);
-  useEffect(() => {
-    const repoRoot = activeTab?.currentDirectory;
-    const bindKey = `${activeTabId}:${repoRoot}`;
-    if (!activeTabId || !repoRoot || lastSddBindRef.current === bindKey) return;
-    lastSddBindRef.current = bindKey;
-    fetch('/api/sdd/bind', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ sessionId: activeTabId, repoRoot }),
-    })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((data) => {
-        // Recovery fallback notice (specs/013 FR-005): the recorded worktree was gone, so the
-        // tab re-attached to the main checkout — tell the developer once, never silently.
-        if (data?.notice) addToast(data.notice, 'info', 6000);
-      })
-      .catch(() => { /* best-effort: a failed bind never blocks the terminal */ });
-  }, [activeTabId, activeTab?.currentDirectory, addToast]);
 
   const handleFontSizeChange = (delta) => {
     if (fontTarget === 'terminal') {
@@ -2197,7 +2178,7 @@ function App() {
                     onWaitingChange={(isWaiting) => handleWaitingChange(tab.id, isWaiting)}
                     onDirectoryChange={(folderName, fullPath) => handleDirectoryChange(tab.id, folderName, fullPath)}
                     onSddGate={tab.id === activeTabId ? (raw) => {
-                      sddGate.handleWsMessage(raw)
+                      tabIsolation.handleWsMessage(raw)
                       changeBrief.handleWsMessage(raw)
                     } : undefined}
                     onCopy={() => addToast('✓ Copied to clipboard', 'success', 1500)}
@@ -2237,11 +2218,7 @@ function App() {
             )})}
           </div>
         </div>
-        {/* spec-006: unified SDD dashboard — always visible, replaces SddPipelinePanel
-             and PhaseDecisionCard with a single inline surface (phase rail + decision bar).
-             Wrapped in its own ErrorBoundary so a dashboard render crash never takes
-             down the terminal (the whole-app boundary at AppWithErrorBoundary would
-             otherwise blank the entire UI on any SDD panel error). */}
+        {/* Each panel has its own ErrorBoundary so a render crash never takes down the terminal. */}
         {changeBrief.isBriefOpen && (
           <ErrorBoundary>
             <ChangeBriefPanel brief={changeBrief.brief} onDismiss={changeBrief.dismiss} />
@@ -2249,24 +2226,12 @@ function App() {
         )}
 
         <ErrorBoundary>
-          <SddDashboard
-            phases={sddGate.phaseStatuses}
-            featureName={sddGate.featureName}
-            binding={sddGate.binding}
-            verification={sddGate.verification}
-            phaseSummaries={sddGate.phaseSummaries}
-            isCardOpen={sddGate.isCardOpen}
-            card={sddGate.card}
-            decisionError={sddGate.decisionError}
-            isSubmitting={sddGate.isSubmitting}
-            isHookInstalled={sddGate.isHookInstalled}
-            collisionPrompt={sddGate.collisionPrompt}
-            onRequestWorktree={sddGate.requestWorktree}
-            onDismissCollision={sddGate.dismissCollision}
-            onAction={(action, clarifyText) => sddGate.submitDecision(action, clarifyText)}
-            onDismiss={sddGate.dismiss}
-            onFileOpen={handleFileOpen}
-            onAwaitingPhaseClick={sddGate.fetchPendingGate}
+          <TabIsolationBar
+            isBound={tabIsolation.isBound}
+            binding={tabIsolation.binding}
+            collisionPrompt={tabIsolation.collisionPrompt}
+            onRequestWorktree={tabIsolation.requestWorktree}
+            onDismissCollision={tabIsolation.dismissCollision}
           />
         </ErrorBoundary>
       </div>
