@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"net"
 	"net/http"
 	"os"
@@ -23,16 +22,16 @@ import (
 // show a reasonable fallback instead of a stale release from months ago.
 var Version = "7.26.2"
 
-// crossCheckCacheTTL is how long we cache the fallback releases-list result.
-// The SSE ticker fires every 30 s; a 10-min TTL means at most 6 GitHub API calls
-// per hour when the worker cache is stale — safely within the 60-req/hr limit.
-const crossCheckCacheTTL = 10 * time.Minute
+// latestReleaseCacheTTL is how long one answer from GitHub is reused. The
+// update SSE stream checks every 30 seconds per open window, and GitHub allows
+// 60 unauthenticated requests an hour, so checks must share one answer.
+const latestReleaseCacheTTL = 5 * time.Minute
 
-// crossCheckCache guards the fallback releases-list call used to detect stale worker cache.
+// latestReleaseCache holds the last successful releases/latest answer.
 var (
-	crossCheckCacheMu       sync.Mutex
-	crossCheckCachedRelease *Release
-	crossCheckLastFetched   time.Time
+	latestReleaseCacheMu   sync.Mutex
+	latestReleaseCached    *Release
+	latestReleaseFetchedAt time.Time
 )
 
 // GitHub repo info
@@ -68,25 +67,14 @@ type UpdateInfo struct {
 	AssetSize      int64  `json:"assetSize"`
 }
 
-// CheckForUpdate checks for a newer version. It first queries the license
-// worker's cached `/version/latest` endpoint (which proxies GitHub's
-// releases/latest through the Cloudflare edge, eliminating the 60 req/hr
-// unauthenticated rate limit that used to cause "GitHub API returned status
-// 403" errors). If the worker is unreachable, it falls back to hitting GitHub
-// directly so offline/self-hosted users still get an update check.
+// CheckForUpdate checks GitHub for a newer release. Answers are cached for
+// latestReleaseCacheTTL so frequent checks stay under GitHub's rate limit.
 func CheckForUpdate() (*UpdateInfo, error) {
-	const workerURL = "https://license.rootlevellabs.tech/version/latest"
 	githubURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", repoOwner, repoName)
 
-	release, err := fetchLatestRelease(workerURL)
+	release, err := fetchLatestReleaseCached(githubURL)
 	if err != nil {
-		// Worker failed (network, 5xx, etc.) — fall back to GitHub directly.
-		// The fallback may still hit the unauthenticated rate limit, but that
-		// is rare for a single user and much better than failing outright.
-		release, err = fetchLatestRelease(githubURL)
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 
 	// A 404-style empty release is signalled by a nil release from
@@ -106,24 +94,11 @@ func CheckForUpdate() (*UpdateInfo, error) {
 	isNewer := compareVersions(latestVersion, currentVersion) > 0
 
 	if !isNewer {
-		// The worker proxy may have a stale cache — cross-check against the full
-		// releases list before telling the user they are up to date.
-		crossCheckRelease, crossCheckErr := fetchNewerReleaseFromList(currentVersion)
-		if crossCheckErr != nil {
-			log.Printf("[Updater] Cross-check against releases list failed: %v", crossCheckErr)
-		}
-		if crossCheckRelease != nil {
-			// A newer release exists that the worker didn't know about.
-			release = crossCheckRelease
-			latestVersion = strings.TrimPrefix(release.TagName, "v")
-			isNewer = true
-		} else {
-			return &UpdateInfo{
-				Available:      false,
-				CurrentVersion: Version,
-				LatestVersion:  release.TagName,
-			}, nil
-		}
+		return &UpdateInfo{
+			Available:      false,
+			CurrentVersion: Version,
+			LatestVersion:  release.TagName,
+		}, nil
 	}
 
 	// Find the right asset for this platform
@@ -169,8 +144,31 @@ func CheckForUpdate() (*UpdateInfo, error) {
 	}, nil
 }
 
-// fetchLatestRelease performs a single GET against a "releases/latest"-shaped
-// endpoint (either our worker proxy or api.github.com directly) and decodes
+// fetchLatestReleaseCached returns the cached releases/latest answer while it
+// is fresh, and otherwise asks GitHub. Errors are not cached, so a failed check
+// is retried on the next call.
+func fetchLatestReleaseCached(endpointURL string) (*Release, error) {
+	latestReleaseCacheMu.Lock()
+	isCacheFresh := !latestReleaseFetchedAt.IsZero() && time.Since(latestReleaseFetchedAt) < latestReleaseCacheTTL
+	cachedRelease := latestReleaseCached
+	latestReleaseCacheMu.Unlock()
+	if isCacheFresh {
+		return cachedRelease, nil
+	}
+
+	release, err := fetchLatestRelease(endpointURL)
+	if err != nil {
+		return nil, err
+	}
+	latestReleaseCacheMu.Lock()
+	latestReleaseCached = release
+	latestReleaseFetchedAt = time.Now()
+	latestReleaseCacheMu.Unlock()
+	return release, nil
+}
+
+// fetchLatestRelease performs a single GET against GitHub's
+// "releases/latest" endpoint and decodes
 // the response. Returns (nil, nil) for 404 so the caller can treat "no
 // releases yet" as a non-error.
 func fetchLatestRelease(endpointURL string) (*Release, error) {
@@ -223,19 +221,19 @@ func DownloadUpdateWithRetries(info *UpdateInfo, maxRetries int) (string, error)
 			}
 			time.Sleep(backoff)
 		}
-		
+
 		tmpFile, err := downloadUpdateAttempt(info, attempt)
 		if err == nil {
 			return tmpFile, nil
 		}
 		lastErr = err
-		
+
 		// Log retry attempt
 		if attempt < maxRetries {
 			fmt.Printf("[Updater] Download attempt %d failed: %v, retrying...\n", attempt+1, err)
 		}
 	}
-	
+
 	return "", fmt.Errorf("download failed after %d attempts: %w", maxRetries+1, lastErr)
 }
 
@@ -248,8 +246,8 @@ func downloadUpdateAttempt(info *UpdateInfo, attempt int) (string, error) {
 	// Use a transport based on DefaultTransport with adjusted timeouts
 	// v3.12.2: Separate transport per attempt to avoid connection reuse issues
 	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:          (&net.Dialer{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
 			Timeout:   30 * time.Second,
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
@@ -262,7 +260,7 @@ func downloadUpdateAttempt(info *UpdateInfo, attempt int) (string, error) {
 		ResponseHeaderTimeout: 60 * time.Second, // Allow time for GitHub redirect
 		DisableKeepAlives:     false,            // Enable keep-alives for better performance
 	}
-	
+
 	// v3.12.2: Custom redirect handling to apply timeouts to redirects too
 	client := &http.Client{
 		Transport: transport,
@@ -513,7 +511,6 @@ func getExeSuffix() string {
 	return ""
 }
 
-
 func compareVersions(v1, v2 string) int {
 	parts1 := parseVersion(v1)
 	parts2 := parseVersion(v2)
@@ -552,75 +549,6 @@ func parseVersion(v string) []int {
 	}
 
 	return result
-}
-
-// fetchNewerReleaseFromList queries GitHub's full releases list (not releases/latest)
-// and returns the highest-versioned release that is strictly newer than currentVersion.
-// It exists because the Cloudflare Worker proxy caches releases/latest and can return
-// a stale tag, causing CheckForUpdate to falsely report "no update available."
-// Results are cached for crossCheckCacheTTL to protect the unauthenticated rate limit.
-func fetchNewerReleaseFromList(currentVersion string) (*Release, error) {
-	crossCheckCacheMu.Lock()
-	isCacheValid := !crossCheckLastFetched.IsZero() && time.Since(crossCheckLastFetched) < crossCheckCacheTTL
-	cachedRelease := crossCheckCachedRelease
-	crossCheckCacheMu.Unlock()
-
-	if isCacheValid {
-		if cachedRelease == nil {
-			return nil, nil
-		}
-		candidateVersion := strings.TrimPrefix(cachedRelease.TagName, "v")
-		if compareVersions(candidateVersion, currentVersion) > 0 {
-			return cachedRelease, nil
-		}
-		return nil, nil
-	}
-
-	releasesURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases?per_page=5", repoOwner, repoName)
-	client := &http.Client{Timeout: 10 * time.Second}
-	req, err := http.NewRequest("GET", releasesURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("building releases-list request: %w", err)
-	}
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	req.Header.Set("User-Agent", "Forge-Terminal-Updater")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("fetching releases list: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("releases list endpoint returned status %d", resp.StatusCode)
-	}
-
-	var allReleases []Release
-	if err := json.NewDecoder(resp.Body).Decode(&allReleases); err != nil {
-		return nil, fmt.Errorf("decoding releases list: %w", err)
-	}
-
-	var newestCandidate *Release
-	for releaseIndex := range allReleases {
-		candidateVersion := strings.TrimPrefix(allReleases[releaseIndex].TagName, "v")
-		if compareVersions(candidateVersion, currentVersion) <= 0 {
-			continue
-		}
-		if newestCandidate == nil {
-			newestCandidate = &allReleases[releaseIndex]
-			continue
-		}
-		if compareVersions(candidateVersion, strings.TrimPrefix(newestCandidate.TagName, "v")) > 0 {
-			newestCandidate = &allReleases[releaseIndex]
-		}
-	}
-
-	crossCheckCacheMu.Lock()
-	crossCheckCachedRelease = newestCandidate
-	crossCheckLastFetched = time.Now()
-	crossCheckCacheMu.Unlock()
-
-	return newestCandidate, nil
 }
 
 func copyFile(src, dst string) error {
@@ -662,7 +590,7 @@ func newTimeoutReader(ctx context.Context, r io.Reader, timeout time.Duration) (
 		checkTicker: time.NewTicker(timeout / 2),
 		done:        make(chan struct{}),
 	}
-	
+
 	// Background goroutine to check for stalled reads
 	go func() {
 		defer tr.checkTicker.Stop()
@@ -681,7 +609,7 @@ func newTimeoutReader(ctx context.Context, r io.Reader, timeout time.Duration) (
 			}
 		}
 	}()
-	
+
 	return tr, ctx
 }
 

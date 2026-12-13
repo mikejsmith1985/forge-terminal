@@ -1,7 +1,7 @@
 # release-helpers.psm1 - checks local-release.ps1 runs so a broken release stops before it ships.
 #
 # Kept apart from the release script so each check can be tested on its own:
-# the script itself publishes to GitHub and R2 and cannot be run in a test.
+# the script itself publishes to GitHub and cannot be run in a test.
 
 Set-StrictMode -Version Latest
 
