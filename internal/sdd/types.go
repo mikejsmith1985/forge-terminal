@@ -1,23 +1,20 @@
-// Package sdd implements the Spec-Driven Development phase orchestrator: it watches a
-// feature directory for phase artifacts, presents an in-terminal decision card after each
-// gated phase, and advances, stops, or steers the pipeline based on the developer's choice.
-// See specs/003-sdd-phase-orchestrator for the design.
+// Package sdd tracks a Spec Kit (Spec-Driven Development) pipeline per terminal session: it
+// watches a feature directory for phase artifacts and records which phase each session is on.
+// It never pauses the pipeline for approval. See specs/003-sdd-phase-orchestrator for history.
 //
 // types.go holds the core domain types (see data-model.md).
 package sdd
 
-import "time"
-
-// PhaseName identifies one of the five gated pipeline phases.
+// PhaseName identifies one of the pipeline phases.
 type PhaseName string
 
 const (
-	PhaseSpecify        PhaseName = "specify"
-	PhaseClarify        PhaseName = "clarify"
-	PhasePlan           PhaseName = "plan"
-	PhaseTasksGenerate  PhaseName = "tasks"
-	PhaseValidate       PhaseName = "validate"
-	PhaseImplement      PhaseName = "implement"
+	PhaseSpecify       PhaseName = "specify"
+	PhaseClarify       PhaseName = "clarify"
+	PhasePlan          PhaseName = "plan"
+	PhaseTasksGenerate PhaseName = "tasks"
+	PhaseValidate      PhaseName = "validate"
+	PhaseImplement     PhaseName = "implement"
 )
 
 // CompletionSignal describes how a phase's completion is detected.
@@ -42,76 +39,6 @@ type Phase struct {
 	IsTerminal       bool   // true for the final phase (Approve completes, not advances)
 }
 
-// Severity ranks a flag's importance on the card.
-type Severity string
-
-const (
-	SeverityInfo  Severity = "info"
-	SeverityWarn  Severity = "warn"
-	SeverityBlock Severity = "block"
-)
-
-// FlagKind categorizes a flagged risk or gap.
-type FlagKind string
-
-const (
-	FlagUncheckedChecklist FlagKind = "unchecked-checklist"
-	FlagOpenClarification  FlagKind = "open-clarification"
-	FlagMissingArtifact    FlagKind = "missing-artifact"
-)
-
-// Flag is a single risk/gap surfaced on the card.
-type Flag struct {
-	Kind     FlagKind `json:"kind"`
-	Label    string   `json:"label"`
-	Severity Severity `json:"severity"`
-}
-
-// PhaseSummary is the deterministically derived card content (FR-017): never generated.
-type PhaseSummary struct {
-	Headline      string   `json:"headline"`
-	ProducedItems []string `json:"producedItems"`
-	Flags         []Flag   `json:"flags"`
-}
-
-// Action is the developer's choice on a card.
-type Action string
-
-const (
-	ActionApprove Action = "approve"
-	ActionReject  Action = "reject"
-	ActionClarify Action = "clarify"
-)
-
-// allActions is the fixed set of actions every card offers (FR-006).
-var allActions = []Action{ActionApprove, ActionReject, ActionClarify}
-
-// CardStatus tracks whether a card still needs a decision.
-type CardStatus string
-
-const (
-	CardPending  CardStatus = "pending"
-	CardResolved CardStatus = "resolved"
-)
-
-// DecisionCard is the in-terminal review surface shown after a phase (one at a time, FR-014).
-type DecisionCard struct {
-	ID        string       `json:"cardId"`
-	SessionID string       `json:"sessionId"`
-	Phase     PhaseName    `json:"phase"`
-	Summary   PhaseSummary `json:"summary"`
-	Actions   []Action     `json:"actions"`
-	Status    CardStatus   `json:"-"`
-}
-
-// Decision is the developer's response to a card, recorded for audit (FR-015).
-type Decision struct {
-	Phase       PhaseName `json:"phase"`
-	Action      Action    `json:"action"`
-	ClarifyText string    `json:"clarifyText,omitempty"`
-	Timestamp   time.Time `json:"timestamp"`
-}
-
 // NotificationEvent is the best-effort message sent to AzureWorkflowPOC (FR-011).
 type NotificationEvent struct {
 	Feature      string `json:"feature"`
@@ -124,14 +51,13 @@ type NotificationEvent struct {
 type PipelineStatus string
 
 const (
-	StatusIdle             PipelineStatus = "idle"
-	// StatusRunning means a phase artifact has been detected but the terminal has not yet gone
-	// quiet. The UI shows the active spinner; the decision gate has not opened yet.
-	StatusRunning          PipelineStatus = "running"
-	StatusAwaitingDecision PipelineStatus = "awaiting-decision"
-	StatusAdvancing        PipelineStatus = "advancing"
-	StatusRejected         PipelineStatus = "rejected"
-	StatusComplete         PipelineStatus = "complete"
+	StatusIdle PipelineStatus = "idle"
+	// StatusRunning means a phase has started but has not finished yet.
+	StatusRunning PipelineStatus = "running"
+	// StatusPhaseComplete means the current phase finished and the next has not started.
+	StatusPhaseComplete PipelineStatus = "phase-complete"
+	// StatusComplete means the final phase finished.
+	StatusComplete PipelineStatus = "complete"
 )
 
 // PipelineState is the orchestrator's in-memory state for one active pipeline (v1: single).
@@ -139,7 +65,6 @@ type PipelineState struct {
 	FeatureDir   string
 	SessionID    string
 	CurrentPhase PhaseName
-	PendingCard  *DecisionCard
 	Status       PipelineStatus
 }
 
@@ -148,14 +73,9 @@ type PipelineState struct {
 type PhaseDisplayStatus string
 
 const (
-	PhaseDisplayPending          PhaseDisplayStatus = "pending"
-	PhaseDisplayActive           PhaseDisplayStatus = "active"
-	PhaseDisplayAwaitingDecision PhaseDisplayStatus = "awaiting-decision"
-	PhaseDisplayComplete         PhaseDisplayStatus = "complete"
-	PhaseDisplayRejected         PhaseDisplayStatus = "rejected"
-	// PhaseDisplayIterating fires when a gate card re-opens for a phase that has already
-	// completed at least once (RunCount ≥ 2), disambiguating re-runs from first runs.
-	PhaseDisplayIterating PhaseDisplayStatus = "iterating"
+	PhaseDisplayPending  PhaseDisplayStatus = "pending"
+	PhaseDisplayActive   PhaseDisplayStatus = "active"
+	PhaseDisplayComplete PhaseDisplayStatus = "complete"
 )
 
 // PhaseStatusEntry is one row in the SDD_PHASE_STATUS WebSocket event, representing
@@ -165,7 +85,6 @@ type PhaseStatusEntry struct {
 	Order         int                `json:"order"`
 	DisplayStatus PhaseDisplayStatus `json:"displayStatus"`
 	ArtifactPath  string             `json:"artifactPath"`
-	DecidedAt     *time.Time         `json:"decidedAt"`
 	// RunCount is the total number of times HandlePhaseComplete has fired for this phase
 	// in the current session. 0 = never run; 1 = completed once; ≥2 = iterated.
 	// Frontend shows ×N only when N ≥ 2. Omitted (zero) if absent for backward compat.

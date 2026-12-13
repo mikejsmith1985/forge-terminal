@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- **The Spec Kit (SDD) dashboard is gone** — the phase rail under the terminal, the Approve / Reject / Clarify bar, the phase report card, the "what to do next" prompt and the "install the SDD hook" banner have been removed. Spec Kit commands still run as normal in the terminal.
+- **Spec Kit phases no longer wait for approval** — Forge used to hold the pipeline after every phase until you clicked Approve, and the `sdd-gate-check.ps1` hook blocked the agent until you did. Phases now finish and the next one can start straight away. Forge no longer types the next `/speckit-*` command for you either; you run each one yourself. `/api/sdd/decision` and `/api/sdd/hook-status` are gone. `/api/sdd/gate-check` stays, and always answers "closed", so a copy of the hook already installed on your PC keeps working.
+
+### Changed
+- **The Spec Kit hook never blocks** — `sdd-gate-check.ps1` now only reports which phase is starting, and lets the agent carry on even when Forge Terminal is not running. Run `scripts/install-sdd-hook.ps1` again to replace the copy in `~/.claude/scripts/`; the old copy blocked Spec Kit commands whenever Forge was closed.
+- **Tab isolation has its own slim strip** — the "⑂ Isolate this tab" button, the "worktree: <branch>" badge and the "another tab is already working in this repository" offer used to live inside the SDD dashboard. They now sit in a thin strip under the terminal that appears once the tab is attached to a repository, and work exactly as before.
+
 ## [7.26.1] - 2026-12-13
 
 ---

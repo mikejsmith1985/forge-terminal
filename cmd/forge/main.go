@@ -601,16 +601,15 @@ func main() {
 	http.HandleFunc("/api/workflow/watch/poll", WrapWithMiddleware(handleWorkflowWatchPoll))
 	http.HandleFunc("/api/workflow/watch/stop", WrapWithMiddleware(handleWorkflowWatchStop))
 
-	// ── SDD phase orchestrator (specs/003 + 004 + 008) — HITL decision, dashboard, enforcement ──
+	// ── Spec Kit phase tracking and per-tab worktree isolation (specs/003, 010, 011, 013) ──
 	http.HandleFunc("/api/sdd/bind", WrapWithMiddleware(handleSddBind))
-	http.HandleFunc("/api/sdd/decision", WrapWithMiddleware(handleSddDecision))
 	http.HandleFunc("/api/sdd/status", WrapWithMiddleware(handleSddStatus))
 	// Restores a brief published before a page reload. The live path is the
 	// WebSocket; this covers only the refresh case, where a lost brief would
 	// leave the developer believing they reviewed something they never saw.
 	http.HandleFunc("/api/brief/latest", WrapWithMiddleware(handleBriefLatest))
 	// phase-event is the authoritative phase signal emitted by the speckit skill workflow:
-	// "started" marks a phase running, "complete" opens its gate — replacing file-watcher
+	// "started" marks a phase running, "complete" records it as finished — replacing file-watcher
 	// inference as the primary state driver (specs/010-sdd-authoritative-state, FR-001).
 	http.HandleFunc("/api/sdd/phase-event", WrapWithMiddleware(handleSddPhaseEvent))
 	// worktree-close is the explicit tab-close signal: it safe-cleans the closed tab's isolated
@@ -619,12 +618,9 @@ func main() {
 	// worktree (POST) is the EXPLICIT "isolate this tab" request — the only path that creates a
 	// worktree now that binds never auto-provision (specs/013 US3, recovery-first inversion).
 	http.HandleFunc("/api/sdd/worktree", WrapWithMiddleware(handleSddWorktree))
-	// gate-check is polled by the PreToolUse hook before each speckit Skill run to enforce that
-	// the developer approves each phase before the agent advances (specs/008-sdd-real-enforcement).
+	// gate-check always answers "closed": Forge no longer pauses phases for approval, but an
+	// already-installed sdd-gate-check.ps1 hook blocks the agent if this route disappears.
 	http.HandleFunc("/api/sdd/gate-check", WrapWithMiddleware(handleSddGateCheck))
-	// hook-status is called by the dashboard on mount so it can show an install prompt when
-	// the gate enforcement hook is absent from .claude/settings.json (specs/008 FR-003).
-	http.HandleFunc("/api/sdd/hook-status", WrapWithMiddleware(handleSddHookStatus))
 
 	// ── MCP Server routes (own auth, no standard middleware) ──────────────
 	// Must be initialised AFTER termHandler is set (line ~282 above).

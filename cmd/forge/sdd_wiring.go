@@ -1,6 +1,6 @@
-// sdd_wiring.go — wires the SDD orchestrator (internal/sdd) to live Forge subsystems:
-// the macro-injection path (advance), the WebSocket hub (card push), and the tutor file
-// watcher (detect).
+// sdd_wiring.go — wires the SDD phase tracker (internal/sdd) to live Forge subsystems:
+// the WebSocket hub (status push) and the tutor file watcher (detect). The tracker never
+// pauses a pipeline for approval; it only records which phase each session is on.
 //
 // Binding model (per-session, eager): each terminal session gets its OWN pipeline (orchestrator
 // + watcher), keyed by sessionId, so multiple sessions gate independently instead of clobbering a
@@ -25,47 +25,13 @@ import (
 	"github.com/mikejsmith1985/forge-terminal/internal/tutor"
 )
 
-// PTY-quiet detection tuning for artifact-less phases (Validate/Implement). These are
-// heuristics: "the terminal was silent for sddPhaseQuietMs" stands in for "the phase command
-// finished," which is reliable for a quick analyze but only best-effort for a long Implement.
+// PTY-quiet settlement tuning for a detected phase artifact. These are heuristics: "the
+// terminal was silent for sddPhaseQuietMs" stands in for "the agent finished writing".
 const (
-	sddPhaseFloorMs     = 4000           // let the injected command start before watching for quiet
-	sddPhaseQuietMs     = 8000           // 8s of terminal silence => the phase command finished
-	sddPhaseMaxMs       = 30 * 60 * 1000 // 30-minute safety cap (Implement can run long)
-	sddArtifactMaxLines = 200            // line cap for artifact preview embedded in SDD_PHASE_GATE
+	sddPhaseFloorMs = 4000           // let the agent keep writing before watching for quiet
+	sddPhaseQuietMs = 8000           // 8s of terminal silence => the phase finished
+	sddPhaseMaxMs   = 30 * 60 * 1000 // 30-minute safety cap (a phase can run long)
 )
-
-// sddArtifactPreview carries the embedded artifact preview sent inside SDD_PHASE_GATE.
-// Content is empty (not nil) when the file could not be read, allowing callers to use
-// `preview.Content != ""` as a readiness check without a nil dereference.
-type sddArtifactPreview struct {
-	Content     string `json:"content"`
-	FilePath    string `json:"filePath"`
-	TotalLines  int    `json:"totalLines"`
-	IsTruncated bool   `json:"isTruncated"`
-}
-
-// readSddArtifactPreview reads absPath and returns the first maxLines lines as a preview.
-// Returns a zero-value preview (Content:"") on any read error so the gate envelope
-// is always safe to marshal even when the artifact file is missing or unreadable.
-func readSddArtifactPreview(absPath string, maxLines int) sddArtifactPreview {
-	data, err := os.ReadFile(absPath)
-	if err != nil {
-		return sddArtifactPreview{FilePath: absPath}
-	}
-	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	total := len(lines)
-	isTruncated := total > maxLines
-	if isTruncated {
-		lines = lines[:maxLines]
-	}
-	return sddArtifactPreview{
-		Content:     strings.Join(lines, "\n"),
-		FilePath:    absPath,
-		TotalLines:  total,
-		IsTruncated: isTruncated,
-	}
-}
 
 // sddPipeline is one session's bound pipeline: its orchestrator, the repo watcher feeding it,
 // and the repo root it watches. One per terminal session.
@@ -73,14 +39,11 @@ type sddPipeline struct {
 	orchestrator *sdd.Orchestrator
 	watcher      *tutor.Watcher
 	repoRoot     string
-	// decisions holds the command-emitted decisions per phase (sdd.PhaseName -> []string),
-	// carried by the authoritative phase-event so the US3 report card can show them (FR-007a).
-	decisions sync.Map
 	// baselines holds the git work-tree snapshot (SHA) captured at each phase's start
-	// (sdd.PhaseName -> string), so the report card can diff the phase window (FR-014).
+	// (sdd.PhaseName -> string), so verification can diff the phase window (FR-014).
 	baselines sync.Map
 	// verifications holds the latest verification verdict per phase (sdd.PhaseName ->
-	// sddPhaseVerification), so the report card can show why a phase passed or is blocked (specs/012).
+	// sddPhaseVerification), so the status broadcast can say why a phase is blocked (specs/012).
 	verifications sync.Map
 	// Worktree binding (specs/011). gitCommonDir is the per-repo grouping key used to detect
 	// concurrency; when isIsolated, the pipeline runs in worktreePath on its own branch instead
@@ -91,19 +54,6 @@ type sddPipeline struct {
 	branch       string
 	baseBranch   string
 	isIsolated   bool
-}
-
-// storeDecisions records the command-emitted decisions for a phase (FR-007a).
-func (p *sddPipeline) storeDecisions(phase sdd.PhaseName, decisions []string) {
-	p.decisions.Store(phase, decisions)
-}
-
-// decisionsFor returns the command-emitted decisions for a phase, or nil if none were emitted.
-func (p *sddPipeline) decisionsFor(phase sdd.PhaseName) []string {
-	if value, ok := p.decisions.Load(phase); ok {
-		return value.([]string)
-	}
-	return nil
 }
 
 // storeBaseline records the git work-tree snapshot taken when a phase started (FR-014).
@@ -119,8 +69,8 @@ func (p *sddPipeline) baselineFor(phase sdd.PhaseName) string {
 	return ""
 }
 
-// sddPhaseVerification bundles a phase's assembled verification record with its gate
-// decision, so the report card can render the verdict and (on block) the reason (specs/012).
+// sddPhaseVerification bundles a phase's assembled verification record with its verdict,
+// so the status broadcast can carry the verdict and (on block) the reason (specs/012).
 type sddPhaseVerification struct {
 	record   phaseVerificationRecord
 	decision gateDecision
@@ -139,8 +89,8 @@ func (p *sddPipeline) verificationFor(phase sdd.PhaseName) (sddPhaseVerification
 	return sddPhaseVerification{}, false
 }
 
-// sddPipelines maps sessionId -> *sddPipeline. A sync.Map because binds (HTTP), decisions (HTTP),
-// and the watcher goroutines all touch it concurrently.
+// sddPipelines maps sessionId -> *sddPipeline. A sync.Map because binds (HTTP), phase events
+// (HTTP), and the watcher goroutines all touch it concurrently.
 var sddPipelines sync.Map
 
 // sddPipelineFor returns the bound pipeline for a session, if any.
@@ -152,17 +102,6 @@ func sddPipelineFor(sessionID string) (*sddPipeline, bool) {
 	return value.(*sddPipeline), true
 }
 
-// sddGateEnvelope is the on-the-wire SDD_PHASE_GATE message. Embedding DecisionCard flattens
-// its fields (cardId, sessionId, phase, summary, actions) alongside the type discriminator.
-// ArtifactPreview carries the first sddArtifactMaxLines lines of the phase artifact for
-// file-detected phases; it is omitted (omitempty) for pty-quiet phases (Validate/Implement).
-type sddGateEnvelope struct {
-	Type            string              `json:"type"`
-	ArtifactPreview *sddArtifactPreview `json:"artifactPreview,omitempty"`
-	ReportCard      *sddPhaseReportCard `json:"reportCard,omitempty"`
-	sdd.DecisionCard
-}
-
 // sddBindRequest binds a terminal session and its repository to the pipeline.
 type sddBindRequest struct {
 	SessionID string `json:"sessionId"`
@@ -172,7 +111,7 @@ type sddBindRequest struct {
 // handleSddBind binds (eagerly) a terminal session to its repository so the orchestrator watches
 // for phase artifacts. It does NOT require a feature to exist yet — the feature is learned lazily
 // when the first artifact appears. Binding the same session to the same repo again is a no-op, so
-// routine re-binds (e.g. tab switches) never tear down a pipeline or invalidate an on-screen card.
+// routine re-binds (e.g. tab switches) never tear down a pipeline.
 func handleSddBind(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeSddError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -190,7 +129,7 @@ func handleSddBind(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Idempotent: an already-isolated session stays put (the frontend may briefly still report the
-	// pre-cd path), and a re-bind to the same repo leaves the pipeline (and its pending card) intact.
+	// pre-cd path), and a re-bind to the same repo leaves the pipeline intact.
 	if existing, ok := sddPipelineFor(request.SessionID); ok && (existing.isIsolated || sameSddRepo(existing.repoRoot, request.RepoRoot)) {
 		writeSddJSON(w, http.StatusOK, sddBindResponse(existing))
 		return
@@ -243,15 +182,9 @@ func startSddPipeline(sessionID, repoRoot string, binding sddWorktreeBinding) {
 		sddPipelines.Delete(sessionID)
 	}
 
-	orchestrator := sdd.NewOrchestrator(sdd.Options{
-		SessionID:      sessionID,
-		HistoryBaseDir: sddStateDir(),
-		Injector:       newSddInjector(),
-		Broadcaster:    newSddBroadcaster(),
-		Waiter:         newSddWaiter(),
-	})
+	orchestrator := sdd.NewOrchestrator(sdd.Options{SessionID: sessionID})
 
-	// Broadcast phase status after every phase completion so the SddPipelinePanel updates live.
+	// Broadcast phase status after every phase completion so the frontend stays current.
 	orchestrator.Subscribe(func(_ sdd.PhaseName, _ string) {
 		broadcastPhaseStatus(sessionID)
 	})
@@ -291,22 +224,21 @@ func startSddPipeline(sessionID, repoRoot string, binding sddWorktreeBinding) {
 	}
 }
 
-// runSddDetector consumes watcher notifications and gates each recognized phase artifact.
+// runSddDetector consumes watcher notifications and tracks each recognized phase artifact.
 func runSddDetector(pipeline *sddPipeline, sessionID string) {
 	for notification := range pipeline.watcher.Notifications() {
 		for _, change := range notification.Files {
-			gateSddArtifact(pipeline, sessionID, change.Path)
+			trackSddArtifact(pipeline, sessionID, change.Path)
 		}
 	}
 }
 
-// gateSddArtifact classifies one changed file and, if it is a phase artifact, drives the
-// two-step completion: (1) immediately marks the phase as running so the UI spinner appears,
-// (2) waits for PTY silence on a goroutine before firing the completion seam to open the gate.
-// This prevents the decision card from appearing while the agent is still writing output or
-// awaiting a permission prompt. Duplicate watcher fires for an already-running phase are
-// suppressed by MarkPhaseRunning returning false.
-func gateSddArtifact(pipeline *sddPipeline, sessionID, changedPath string) {
+// trackSddArtifact classifies one changed file and, if it is a phase artifact, drives the
+// two-step completion: (1) immediately marks the phase as running, (2) waits for PTY silence on
+// a goroutine before firing the completion seam. Waiting keeps a phase from being recorded as
+// complete while the agent is still writing output. Duplicate watcher fires for an
+// already-running phase are suppressed by MarkPhaseRunning returning false.
+func trackSddArtifact(pipeline *sddPipeline, sessionID, changedPath string) {
 	featureDir, featureRel, ok := deriveSddFeature(changedPath, pipeline.repoRoot)
 	if !ok {
 		return
@@ -322,27 +254,25 @@ func gateSddArtifact(pipeline *sddPipeline, sessionID, changedPath string) {
 	pipeline.orchestrator.BindSession(sessionID)
 	pipeline.orchestrator.SetFeatureDir(featureDir)
 
-	// Step 1 — mark running immediately so the UI spinner appears before the gate opens.
-	// Returns false when the gate is already open (a duplicate watcher fire), the pipeline is
-	// complete, OR this phase was already claimed by the authoritative `started` signal from the
-	// PreToolUse hook (specs/010). In the last case we still need the settlement goroutine — the
-	// hook marks running early but never sends `complete`, so the watcher is the sole gate-opener.
+	// Step 1 — mark running immediately. Returns false for a duplicate watcher fire, a complete
+	// pipeline, OR when this phase was already claimed by the authoritative `started` signal from
+	// the PreToolUse hook (specs/010). In the last case we still need the settlement goroutine —
+	// the hook marks running early but never sends `complete`, so the watcher completes it.
 	isNewTransition := pipeline.orchestrator.MarkPhaseRunning(phase)
 	isAlreadyRunningThisPhase := !isNewTransition && pipeline.orchestrator.IsPhaseRunning(phase)
 	if !isNewTransition && !isAlreadyRunningThisPhase {
-		return // Duplicate fire, gate open, or pipeline complete — nothing to do.
+		return // Duplicate fire or pipeline complete — nothing to do.
 	}
 	if isNewTransition {
-		broadcastPhaseStatus(sessionID) // First transition: push spinner to frontend.
+		broadcastPhaseStatus(sessionID) // First transition: push the running phase to the frontend.
 	}
 
-	// Step 2 — wait for PTY silence, then open the gate. This watcher path is now the FALLBACK
-	// (specs/010, FR-002): if the authoritative phase-event already opened the gate while we were
-	// settling, the watcher stands down so the phase is never completed twice.
+	// Step 2 — wait for PTY silence, then complete the phase. This watcher path is the FALLBACK
+	// (specs/010, FR-002): if the authoritative phase-event already completed the phase while we
+	// were settling, the watcher stands down so the phase is never completed twice.
 	go func() {
 		settleArtifactPhase(sessionID)
-		state := pipeline.orchestrator.State()
-		if state.Status == sdd.StatusAwaitingDecision && state.PendingCard != nil && state.PendingCard.Phase == phase {
+		if !pipeline.orchestrator.IsPhaseRunning(phase) {
 			return
 		}
 		// Route through the verification gate (specs/012): a behaviour change without
@@ -352,9 +282,7 @@ func gateSddArtifact(pipeline *sddPipeline, sessionID, changedPath string) {
 }
 
 // settleArtifactPhase blocks until the terminal goes quiet after an artifact-detected phase
-// finishes writing, using the same floor/quiet/max constants as the PTY-quiet phases
-// (Validate, Implement). This makes gate-open timing consistent across all pipeline phases
-// regardless of their completion signal type.
+// finishes writing.
 func settleArtifactPhase(sessionID string) {
 	if termHandler == nil {
 		return
@@ -388,94 +316,16 @@ func deriveSddFeature(changedPath, repoRoot string) (featureDir, featureRel stri
 	return featureDir, featureRel, true
 }
 
-// newSddInjector advances the pipeline by injecting the next command, reusing the macro
-// path's quiet-detection. It returns immediately and injects on a goroutine so the decision
-// HTTP request is never blocked by the (potentially multi-second) PTY-quiet wait.
-func newSddInjector() sdd.CommandInjector {
-	return sdd.InjectorFunc(func(sessionID, text string) error {
-		go injectSddCommand(sessionID, text)
-		return nil
-	})
-}
-
-// injectSddCommand performs the actual macro injection, mirroring handleMacro's core flow.
-func injectSddCommand(sessionID, text string) {
-	if termHandler == nil {
-		return
-	}
-	session, found := termHandler.GetSession(sessionID)
-	if !found {
-		log.Printf("[sdd] inject: session %s not found", sessionID)
-		return
-	}
-	startedAt := time.Now()
-	time.Sleep(time.Duration(defaultMacroMinDelayMs) * time.Millisecond)
-	waitForPTYQuiet(session, defaultMacroQuietMs, defaultMacroMaxDelayMs, startedAt, startedAt)
-	mode := pickMacroMode(session, "")
-	if _, _, err := writeMacro(session, text, mode); err != nil {
-		log.Printf("[sdd] inject failed for session %s: %v", sessionID, err)
-	}
-}
-
-// newSddWaiter detects completion of an artifact-less phase (Validate/Implement) by waiting
-// for the terminal to go quiet after the phase's command was injected — reusing the macro
-// subsystem's quiet-detection. The floor delay lets the command begin so an idle prompt right
-// after the decision is not mistaken for completion.
-func newSddWaiter() sdd.CompletionWaiter {
-	return sdd.WaiterFunc(func(sessionID string, phase sdd.PhaseName) {
-		if termHandler == nil {
-			return
-		}
-		session, found := termHandler.GetSession(sessionID)
-		if !found {
-			return
-		}
-		startedAt := time.Now()
-		time.Sleep(time.Duration(sddPhaseFloorMs) * time.Millisecond)
-		waitForPTYQuiet(session, sddPhaseQuietMs, sddPhaseMaxMs, startedAt, time.Now())
-		log.Printf("[sdd] pty-quiet detected for phase %s (session %s)", phase, sessionID)
-	})
-}
-
-// newSddBroadcaster pushes the decision card to the session's WebSocket clients as an
-// SDD_PHASE_GATE message over the existing hub. For file-detected phases it also embeds
-// a preview of the phase artifact (first sddArtifactMaxLines lines) so the frontend can
-// render it inline without a separate fetch. Pty-quiet phases have no artifact to preview.
-func newSddBroadcaster() sdd.GateBroadcaster {
-	return sdd.BroadcasterFunc(func(card sdd.DecisionCard) error {
-		if termHandler == nil {
-			return nil
-		}
-		envelope := sddGateEnvelope{Type: "SDD_PHASE_GATE", DecisionCard: card}
-
-		if pipeline, bound := sddPipelineFor(card.SessionID); bound {
-			// Concise report card (US3): files touched + scope + decisions, the default gate surface.
-			reportCard := buildSddPhaseReportCardForPipeline(pipeline, card.Phase)
-			envelope.ReportCard = &reportCard
-
-			// Artifact preview is the opt-in "view full output" source for file-detected phases (FR-009).
-			if phase, ok := sdd.PhaseByName(card.Phase); ok && phase.ExpectedArtifact != "" {
-				absPath := filepath.Join(pipeline.orchestrator.State().FeatureDir, phase.ExpectedArtifact)
-				preview := readSddArtifactPreview(absPath, sddArtifactMaxLines)
-				envelope.ArtifactPreview = &preview
-			}
-		}
-
-		termHandler.BroadcastJSONToSession(card.SessionID, envelope)
-		return nil
-	})
-}
-
-// sddPhaseStatusEnvelope is the SDD_PHASE_STATUS on-wire message pushed after every
-// phase completion and after every decision, so the status panel stays current.
+// sddPhaseStatusEnvelope is the SDD_PHASE_STATUS on-wire message pushed whenever a phase
+// starts or completes and when a tab is isolated. The frontend reads its worktree binding.
 type sddPhaseStatusEnvelope struct {
 	Type      string                 `json:"type"`
 	SessionID string                 `json:"sessionId"`
 	Feature   string                 `json:"feature"`
 	Phases    []sdd.PhaseStatusEntry `json:"phases"`
 	Binding   sddBindingInfo         `json:"binding"`
-	// Verification carries the current phase's gate verdict (specs/012 US4) so the dashboard
-	// can show why a phase is blocked. Omitted when the current phase has no recorded verdict.
+	// Verification carries the current phase's verification verdict (specs/012 US4).
+	// Omitted when the current phase has no recorded verdict.
 	Verification *sddVerificationView `json:"verification,omitempty"`
 }
 
@@ -484,7 +334,7 @@ type sddPhaseStatusEnvelope struct {
 // position whose artifact file already exists — this prevents stale "pending" display
 // when the watcher missed a completion event or the orchestrator's in-memory state lags
 // the actual filesystem. Phases at or before the current position keep their
-// orchestrator-derived status so open gates are never silently shown as complete.
+// orchestrator-derived status so a running phase is never silently shown as complete.
 func buildPhaseStatuses(pipeline *sddPipeline) []sdd.PhaseStatusEntry {
 	state := pipeline.orchestrator.State()
 
@@ -499,11 +349,11 @@ func buildPhaseStatuses(pipeline *sddPipeline) []sdd.PhaseStatusEntry {
 	entries := make([]sdd.PhaseStatusEntry, 0, len(phases))
 	for _, phase := range phases {
 		runCount := pipeline.orchestrator.PhaseRunCount(phase.Name)
-		displayStatus := derivePhaseDisplayStatus(phase.Order, currentOrder, state.Status, runCount)
+		displayStatus := derivePhaseDisplayStatus(phase.Order, currentOrder, state.Status)
 
 		// Disk truth: a phase beyond the orchestrator's current position shows as complete
 		// when its artifact already exists on disk. The guard `phase.Order > currentOrder`
-		// ensures we never override an open gate or the currently-running phase.
+		// ensures we never override the currently-running phase.
 		if phase.ExpectedArtifact != "" && state.FeatureDir != "" && phase.Order > currentOrder {
 			artifactAbsPath := filepath.Join(state.FeatureDir, phase.ExpectedArtifact)
 			if _, statErr := os.Stat(artifactAbsPath); statErr == nil {
@@ -523,58 +373,32 @@ func buildPhaseStatuses(pipeline *sddPipeline) []sdd.PhaseStatusEntry {
 			Order:         phase.Order,
 			DisplayStatus: displayStatus,
 			ArtifactPath:  artifactPath,
-			DecidedAt:     nil,
 			RunCount:      runCount,
 		})
 	}
 	return entries
 }
 
-// derivePhaseDisplayStatus maps a phase's position in the pipeline to its UI display
-// status. runCount is the number of completed runs for this phase; when it is ≥ 2 and
-// the gate card is open, the phase is shown as iterating rather than awaiting-decision.
-func derivePhaseDisplayStatus(phaseOrder, currentOrder int, pipelineStatus sdd.PipelineStatus, runCount int) sdd.PhaseDisplayStatus {
+// derivePhaseDisplayStatus maps a phase's position in the pipeline to its display status:
+// phases before the current one are complete, the current one is active while running and
+// complete once finished, and later phases are pending.
+func derivePhaseDisplayStatus(phaseOrder, currentOrder int, pipelineStatus sdd.PipelineStatus) sdd.PhaseDisplayStatus {
 	switch {
-	case currentOrder == 0:
-		// No phases have started yet.
+	case currentOrder == 0 || phaseOrder > currentOrder:
 		return sdd.PhaseDisplayPending
-
 	case phaseOrder < currentOrder:
-		// Phases before the current one were all approved to get here.
 		return sdd.PhaseDisplayComplete
-
-	case phaseOrder == currentOrder:
-		switch pipelineStatus {
-		case sdd.StatusRunning:
-			// Artifact detected; waiting for the terminal to go quiet before opening the gate.
-			// The UI shows the active spinner while settlement is pending.
-			return sdd.PhaseDisplayActive
-		case sdd.StatusAwaitingDecision:
-			// Re-run: runCount ≥ 2 means the gate has opened at least twice.
-			if runCount >= 2 {
-				return sdd.PhaseDisplayIterating
-			}
-			return sdd.PhaseDisplayAwaitingDecision
-		case sdd.StatusRejected:
-			return sdd.PhaseDisplayRejected
-		case sdd.StatusAdvancing, sdd.StatusComplete:
-			// The current phase was just approved.
-			return sdd.PhaseDisplayComplete
-		default:
-			return sdd.PhaseDisplayPending
-		}
-
-	case phaseOrder == currentOrder+1 && pipelineStatus == sdd.StatusAdvancing:
-		// The phase immediately after the approved one is now starting.
+	case pipelineStatus == sdd.StatusRunning:
 		return sdd.PhaseDisplayActive
-
+	case pipelineStatus == sdd.StatusPhaseComplete, pipelineStatus == sdd.StatusComplete:
+		return sdd.PhaseDisplayComplete
 	default:
 		return sdd.PhaseDisplayPending
 	}
 }
 
 // broadcastPhaseStatus pushes the full phase status array to all WebSocket clients
-// in the session. Called after every HandlePhaseComplete and after every decision.
+// in the session. Called whenever a phase starts or completes and when a tab is isolated.
 // ReconcileFromDisk runs first so the broadcast always reflects disk reality even when
 // the file-system watcher missed a completion event earlier in the session.
 func broadcastPhaseStatus(sessionID string) {
@@ -597,7 +421,7 @@ func broadcastPhaseStatus(sessionID string) {
 	})
 }
 
-// sddStateDir returns ~/.forge/sdd, where decision history is persisted.
+// sddStateDir returns ~/.forge/sdd, where per-session worktree bindings are persisted.
 func sddStateDir() string {
 	home, err := os.UserHomeDir()
 	if err != nil {

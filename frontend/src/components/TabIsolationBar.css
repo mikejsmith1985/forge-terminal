@@ -1,0 +1,77 @@
+/* Styles for the tab isolation strip: a thin row under the terminal with the worktree badge
+   or the "Isolate this tab" control, plus the opt-in collision offer when one is pending. */
+
+.tab-isolation {
+  flex-shrink: 0;
+  width: 100%;
+  border-top: 1px solid #2a2a2a;
+  background: #0e0e0e;
+  padding: 0 10px;
+  box-sizing: border-box;
+}
+
+.tab-isolation__row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  height: 24px;
+}
+
+.tab-isolation__worktree {
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: rgba(96, 165, 250, 0.12);
+  color: #93c5fd;
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 320px;
+}
+
+.tab-isolation__isolate-btn {
+  padding: 2px 10px;
+  border: 1px solid rgba(96, 165, 250, 0.4);
+  border-radius: 10px;
+  background: transparent;
+  color: #93c5fd;
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab-isolation__isolate-btn:hover {
+  background: rgba(96, 165, 250, 0.12);
+}
+
+.tab-isolation__collision {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  color: #fbbf24;
+  font-size: 12px;
+}
+
+.tab-isolation__collision-text {
+  flex: 1;
+}
+
+.tab-isolation__collision-btn {
+  padding: 2px 10px;
+  border: none;
+  border-radius: 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.tab-isolation__collision-btn--confirm { background: #1e3a5f; color: #93c5fd; }
+.tab-isolation__collision-btn--dismiss { background: #1e1e1e; color: #9ca3af; }
+.tab-isolation__collision-btn:hover { filter: brightness(1.2); }
