@@ -14,13 +14,13 @@
 // Run:    npx playwright test tests/e2e/worktree-concurrency.spec.js
 //
 // Article V: real browser events only. WS message injection mirrors the production
-//   socket and is the established technique in sdd-dashboard.spec.js.
+//   socket and is the established technique for dashboard control messages.
 
 const { test, expect, visitWithoutTour } = require('../fixtures/forge')
 
 const APP_URL = 'http://localhost:9999'
 
-// ── WS-injection harness (mirrors sdd-authoritative-state.spec.js) ────────────
+// ── WS-injection harness (mirrors the production socket) ─────────────────────────────────────
 
 async function enableWsInjection(page) {
   await page.addInitScript(() => {
@@ -57,7 +57,7 @@ async function getSessionId(page, timeout = 8000) {
 async function visitAndBind(page) {
   await visitWithoutTour(page, APP_URL)
   await page.locator('.xterm').first().waitFor({ state: 'visible', timeout: 20000 })
-  await page.locator('[data-testid="sdd-dashboard"]').waitFor({ state: 'visible', timeout: 15000 })
+  await page.locator('[data-testid="tab-isolation-bar"]').waitFor({ state: 'visible', timeout: 15000 })
   await page.locator('.new-tab-btn').click()
   await page.waitForTimeout(1500)
   return getSessionId(page)
@@ -93,7 +93,7 @@ test.describe('SDD worktree concurrency — binding indicator', () => {
       }))
     }, { sessionId })
 
-    const indicator = page.locator('[data-testid="sdd-worktree-indicator"]')
+    const indicator = page.locator('[data-testid="tab-isolation-indicator"]')
     await expect(indicator).toBeVisible({ timeout: 10000 })
     await expect(indicator).toContainText('feature/011-worktree-concurrency')
   })
@@ -107,7 +107,7 @@ test.describe('SDD worktree concurrency — binding indicator', () => {
 
     // Give the render a beat, then assert the indicator never appears.
     await page.waitForTimeout(500)
-    await expect(page.locator('[data-testid="sdd-worktree-indicator"]')).toHaveCount(0)
+    await expect(page.locator('[data-testid="tab-isolation-indicator"]')).toHaveCount(0)
   })
 })
 

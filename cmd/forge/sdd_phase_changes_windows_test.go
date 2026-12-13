@@ -1,6 +1,6 @@
 //go:build windows
 
-// sdd_report_card_windows_test.go — verifies the report card's git command builder
+// sdd_phase_changes_windows_test.go — verifies the phase-changes git command builder
 // suppresses the console window on Windows. Report cards are generated when an SDD
 // phase completes in the background; an unsuppressed git spawn steals keyboard focus.
 package main

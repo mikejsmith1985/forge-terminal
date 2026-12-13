@@ -16,7 +16,7 @@
 // Run:    npx playwright test tests/e2e/worktree-recovery.spec.js
 //
 // Article V: real browser events only (locator.click / page.keyboard). WS message injection
-// mirrors the production socket and is the established technique in sdd-dashboard.spec.js.
+// mirrors the production socket and is the established technique for dashboard control messages.
 
 const { test, expect, visitWithoutTour } = require('../fixtures/forge')
 
@@ -61,9 +61,9 @@ async function activeSessionIdFromSocket(page, timeout = 8000) {
 async function visitAndBind(page) {
   await visitWithoutTour(page, APP_URL)
   await page.locator('.xterm').first().waitFor({ state: 'visible', timeout: 20000 })
-  await page.locator('[data-testid="sdd-dashboard"]').waitFor({ state: 'visible', timeout: 15000 })
+  await page.locator('[data-testid="tab-isolation-bar"]').waitFor({ state: 'visible', timeout: 15000 })
   await page.locator('.new-tab-btn').click()
-  await page.waitForTimeout(1500) // let the new tab open its socket and useSddGate settle on it.
+  await page.waitForTimeout(1500) // let the new tab open its socket and useTabIsolation settle on it.
   return activeSessionIdFromSocket(page)
 }
 
@@ -90,7 +90,7 @@ test.describe('Recovery-first worktrees — opt-in UI (specs/013)', () => {
   // US3 / FR-007 — the proactive per-tab opt-in control is present on the main checkout.
   test('shows the "Isolate this tab" control on the main checkout', async ({ page }) => {
     await visitAndBind(page)
-    await expect(page.locator('[data-testid="sdd-isolate-tab"]')).toBeVisible({ timeout: 10000 })
+    await expect(page.locator('[data-testid="tab-isolation-isolate"]')).toBeVisible({ timeout: 10000 })
   })
 
   // FR-007 — clicking the control issues the explicit POST /api/sdd/worktree (the ONLY create
@@ -102,7 +102,7 @@ test.describe('Recovery-first worktrees — opt-in UI (specs/013)', () => {
       posted = route.request().postDataJSON()
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ isolated: true, worktreePath: 'C:/repo/.forge/worktrees/wt1', branch: 'forge/wt-x' }) })
     })
-    await page.locator('[data-testid="sdd-isolate-tab"]').click()
+    await page.locator('[data-testid="tab-isolation-isolate"]').click()
     await expect.poll(() => posted).not.toBeNull()
     expect(posted).toHaveProperty('sessionId')
   })
@@ -120,10 +120,10 @@ test.describe('Recovery-first worktrees — opt-in UI (specs/013)', () => {
 
     await page.evaluate(({ sessionId }) => window.__wsInject(window.__collisionMsg(sessionId)), { sessionId })
 
-    const prompt = page.locator('[data-testid="sdd-collision-prompt"]')
+    const prompt = page.locator('[data-testid="tab-isolation-collision"]')
     await expect(prompt).toBeVisible({ timeout: 10000 })
 
-    await page.locator('[data-testid="sdd-collision-dismiss"]').click()
+    await page.locator('[data-testid="tab-isolation-collision-dismiss"]').click()
     await expect(prompt).toHaveCount(0)
     expect(worktreePosts).toBe(0) // dismiss must NOT provision (C11: stay shared, create nothing).
   })
@@ -138,7 +138,7 @@ test.describe('Recovery-first worktrees — opt-in UI (specs/013)', () => {
     })
 
     await page.evaluate(({ sessionId }) => window.__wsInject(window.__collisionMsg(sessionId)), { sessionId })
-    await page.locator('[data-testid="sdd-collision-confirm"]').click()
+    await page.locator('[data-testid="tab-isolation-collision-confirm"]').click()
     await expect.poll(() => posted).toBe(true)
   })
 })
