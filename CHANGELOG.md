@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Icon and emoji search now works** — typing in the card icon picker's search box showed "No icons found" for everything while the Emojis tab was open, which is the tab the picker opens on, and emojis were never searched at all. The search box now looks through every icon category and the full emoji set whichever tab is open, so "rocket" finds both the 🚀 emoji and the rocket icons. Icons listed in two categories now appear once in the results.
 - **Clear message when an update can't find Forge's own program file** — if the folder Forge was launched from is deleted or moved while it is still running, "Update Now" used to fail with a raw Windows error (`GetFileAttributesEx ... The system cannot find the file specified`). It now explains that the folder was moved or deleted and links to the latest release so you can download the new version and launch it from a folder you'll keep.
 
 ## [7.26.0] - 2026-11-22
