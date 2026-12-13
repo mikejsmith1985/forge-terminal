@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import data from '@emoji-mart/data';
 import Picker from '@emoji-mart/react';
+import { searchIcons, searchEmojis } from './iconSearch';
 
 // ── Lucide React (existing dep) ───────────────────────────────────────────────
 import {
@@ -956,17 +957,22 @@ const IconPicker = ({ selectedIcon, onSelect }) => {
 
   const handleEmojiSelect = (emoji) => onSelect(emoji.native);
 
-  const filteredIcons = useMemo(() => {
-    if (activeCategory === 'Emojis') return [];
-    const icons = CATEGORIES[activeCategory]?.icons || [];
-    if (!searchTerm.trim()) return icons;
-    const q = searchTerm.toLowerCase();
-    // Search across all categories when a term is entered
-    const all = CATEGORY_NAMES.flatMap(c => CATEGORIES[c].icons || []);
-    return all.filter(i => i.label?.toLowerCase().includes(q) || i.name?.toLowerCase().includes(q));
-  }, [activeCategory, searchTerm]);
-
   const isSearching = searchTerm.trim().length > 0;
+
+  // While searching, look across every icon category and the full emoji set,
+  // whichever tab is open. Previously the default Emojis tab returned nothing.
+  const filteredIcons = useMemo(() => {
+    if (isSearching) return searchIcons(CATEGORIES, searchTerm);
+    if (activeCategory === 'Emojis') return [];
+    return CATEGORIES[activeCategory]?.icons || [];
+  }, [activeCategory, searchTerm, isSearching]);
+
+  const filteredEmojis = useMemo(
+    () => (isSearching ? searchEmojis(data, searchTerm) : []),
+    [searchTerm, isSearching]
+  );
+
+  const hasNoResults = isSearching && filteredIcons.length === 0 && filteredEmojis.length === 0;
 
   return (
     <div className="icon-picker">
@@ -974,7 +980,7 @@ const IconPicker = ({ selectedIcon, onSelect }) => {
       <div className="icon-picker-header">
         <input
           type="text"
-          placeholder="Search all icons…"
+          placeholder="Search all icons and emojis…"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           className="icon-search"
@@ -1023,6 +1029,17 @@ const IconPicker = ({ selectedIcon, onSelect }) => {
             <span style={{ color: '#555', fontSize: '14px' }}>∅</span>
           </button>
 
+          {filteredEmojis.map(({ id, name, native }) => (
+            <button
+              key={`emoji-${id}`}
+              className={`icon-option ${selectedIcon === native ? 'selected' : ''}`}
+              onClick={() => onSelect(native)}
+              title={name}
+            >
+              <span style={{ fontSize: '18px', lineHeight: 1 }}>{native}</span>
+            </button>
+          ))}
+
           {filteredIcons.map(({ name, Icon, label }) => (
             <button
               key={name}
@@ -1034,9 +1051,9 @@ const IconPicker = ({ selectedIcon, onSelect }) => {
             </button>
           ))}
 
-          {filteredIcons.length === 0 && isSearching && (
+          {hasNoResults && (
             <div style={{ gridColumn: '1/-1', color: '#555', fontSize: '12px', padding: '16px', textAlign: 'center' }}>
-              No icons found for "{searchTerm}"
+              No icons or emojis found for "{searchTerm}"
             </div>
           )}
         </div>
