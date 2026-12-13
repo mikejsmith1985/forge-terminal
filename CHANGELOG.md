@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.26.2] - 2026-12-13
+
+---
+
+## [v7.26.2] - 2026-12-13
+
 ### Removed
 - **The Spec Kit (SDD) dashboard is gone** — the phase rail under the terminal, the Approve / Reject / Clarify bar, the phase report card, the "what to do next" prompt and the "install the SDD hook" banner have been removed. Spec Kit commands still run as normal in the terminal.
 - **Spec Kit phases no longer wait for approval** — Forge used to hold the pipeline after every phase until you clicked Approve, and the `sdd-gate-check.ps1` hook blocked the agent until you did. Phases now finish and the next one can start straight away. Forge no longer types the next `/speckit-*` command for you either; you run each one yourself. `/api/sdd/decision` and `/api/sdd/hook-status` are gone. `/api/sdd/gate-check` stays, and always answers "closed", so a copy of the hook already installed on your PC keeps working.
