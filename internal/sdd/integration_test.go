@@ -1,7 +1,7 @@
 // integration_test.go — the integration layer (Article V): exercises real infrastructure
-// rather than mocks. The summarizer reads real files from disk, and the notifier performs a
-// real HTTP POST to a live local server. This closes the gap left by the 100%-mocked unit
-// tests (analyze finding C1). These are hermetic (temp dir + httptest) so they stay fast.
+// rather than mocks. The notifier performs a real HTTP POST to a live local server, and
+// writeArtifact puts real files on disk for the reconciliation tests. These are hermetic
+// (temp dir + httptest) so they stay fast.
 package sdd
 
 import (
@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -24,28 +23,6 @@ func writeArtifact(t *testing.T, baseDir, relPath, content string) {
 	}
 	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestIntegration_SummarizeReadsRealArtifacts runs the summarizer against real files on disk
-// (no mock fileSource), proving the production osFileSource path produces the right flags.
-func TestIntegration_SummarizeReadsRealArtifacts(t *testing.T) {
-	dir := t.TempDir()
-	writeArtifact(t, dir, "plan.md", "# Plan\nready")
-	writeArtifact(t, dir, "research.md", "# Research")
-	writeArtifact(t, dir, "spec.md", "# Spec\nno markers here")
-	writeArtifact(t, dir, "checklists/requirements.md", "- [x] done\n- [ ] open one\n- [ ] open two")
-
-	summary := summarize(PhasePlan, osFileSource(dir))
-
-	if !strings.HasPrefix(summary.Headline, "Plan ready") {
-		t.Errorf("headline = %q, want it to start with 'Plan ready'", summary.Headline)
-	}
-	if got := flagLabel(summary, FlagUncheckedChecklist); got != "2 checklist items unchecked" {
-		t.Errorf("unchecked flag = %q, want '2 checklist items unchecked'", got)
-	}
-	if !containsItem(summary.ProducedItems, "plan.md") || !containsItem(summary.ProducedItems, "research.md") {
-		t.Errorf("produced items %v should include real plan.md + research.md", summary.ProducedItems)
 	}
 }
 

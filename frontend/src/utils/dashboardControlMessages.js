@@ -7,13 +7,8 @@
 // silently dropped the way the specs/013 worktree offer and the specs/014
 // change brief were.
 
-/**
- * Message types the backend pushes for the tab isolation strip and the change brief panel.
- * SDD_PHASE_GATE has no panel any more, but the backend may still send it, so it stays listed
- * to keep it off the terminal screen.
- */
+/** Message types the backend pushes for the tab isolation strip and the change brief panel. */
 export const DASHBOARD_CONTROL_MESSAGE_TYPES = Object.freeze([
-  'SDD_PHASE_GATE',
   'SDD_PHASE_STATUS',
   'SDD_WORKTREE_COLLISION',
   'CHANGE_BRIEF',

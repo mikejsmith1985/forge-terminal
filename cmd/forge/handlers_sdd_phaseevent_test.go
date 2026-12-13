@@ -33,7 +33,7 @@ func newPhaseEventTestPipeline(t *testing.T, sessionID string) *sddPipeline {
 		[]byte(`{"feature_directory":"`+featureRel+`"}`), 0o644); err != nil {
 		t.Fatalf("write feature.json: %v", err)
 	}
-	// Seed the phase artifacts so the deterministic summary builder has files to read.
+	// Seed the phase artifacts so disk reconciliation has files to find.
 	for _, name := range []string{"spec.md", "plan.md"} {
 		if err := os.WriteFile(filepath.Join(featureDir, name), []byte("# "+name), 0o644); err != nil {
 			t.Fatalf("seed %s: %v", name, err)
@@ -73,7 +73,7 @@ func TestPhaseEvent_StartedMarksPhaseRunning(t *testing.T) {
 	}
 }
 
-func TestPhaseEvent_CompleteOpensGateWithDecisions(t *testing.T) {
+func TestPhaseEvent_CompleteRecordsPhaseWithoutWaiting(t *testing.T) {
 	pipeline := newPhaseEventTestPipeline(t, "pe-complete")
 
 	postPhaseEvent(t, `{"sessionId":"pe-complete","phase":"plan","event":"started"}`)
@@ -83,15 +83,13 @@ func TestPhaseEvent_CompleteOpensGateWithDecisions(t *testing.T) {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 	}
 	state := pipeline.orchestrator.State()
-	if state.Status != sdd.StatusAwaitingDecision {
-		t.Fatalf("status = %q, want awaiting-decision", state.Status)
+	if state.Status != sdd.StatusPhaseComplete || state.CurrentPhase != sdd.PhasePlan {
+		t.Fatalf("state = %q on %q, want phase-complete on plan", state.Status, state.CurrentPhase)
 	}
-	if state.PendingCard == nil || state.PendingCard.Phase != sdd.PhasePlan {
-		t.Fatalf("pending card = %v, want an open gate for plan", state.PendingCard)
-	}
-	decisions := pipeline.decisionsFor(sdd.PhasePlan)
-	if len(decisions) != 1 || decisions[0] != "chose retrofit over rewrite" {
-		t.Errorf("stored decisions = %v, want the command-emitted list", decisions)
+	// The next phase starts straight away: nothing waits for an approval click.
+	postPhaseEvent(t, `{"sessionId":"pe-complete","phase":"tasks","event":"started"}`)
+	if !pipeline.orchestrator.IsPhaseRunning(sdd.PhaseTasksGenerate) {
+		t.Error("tasks should be running right after plan completed")
 	}
 }
 
@@ -100,7 +98,7 @@ func TestPhaseEvent_DuplicateCompleteIsNoOp(t *testing.T) {
 
 	postPhaseEvent(t, `{"sessionId":"pe-dup","phase":"plan","event":"started"}`)
 	postPhaseEvent(t, `{"sessionId":"pe-dup","phase":"plan","event":"complete"}`)
-	// Second complete for the same open gate (e.g. the watcher fallback) must not double-count.
+	// A second complete for the same finished phase (e.g. the watcher fallback) must not double-count.
 	postPhaseEvent(t, `{"sessionId":"pe-dup","phase":"plan","event":"complete"}`)
 
 	if got := pipeline.orchestrator.PhaseRunCount(sdd.PhasePlan); got != 1 {

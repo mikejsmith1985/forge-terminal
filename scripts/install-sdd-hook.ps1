@@ -1,8 +1,8 @@
-# install-sdd-hook.ps1 — Installs the SDD gate enforcement PreToolUse hook into the
-# GLOBAL Claude Code settings (~/.claude/settings.json) and copies the gate-check script
-# to ~/.claude/scripts/ so the hook fires in every repository, not just forge-terminal.
-# Run this once per machine after initial setup, or after a settings reset.
-# specs/008-sdd-real-enforcement FR-001.
+# install-sdd-hook.ps1 — Installs the Spec Kit phase-reporting PreToolUse hook into the
+# GLOBAL Claude Code settings (~/.claude/settings.json) and copies sdd-gate-check.ps1 to
+# ~/.claude/scripts/ so the hook fires in every repository, not just forge-terminal.
+# The hook only reports phase starts; it never blocks the agent. Re-running this script
+# refreshes an older copy that still enforced the removed approval gate.
 
 param([switch]$Force)
 
@@ -48,7 +48,7 @@ $isAlreadyInstalled = $settings.hooks.PreToolUse | Where-Object {
 }
 
 if ($isAlreadyInstalled -and -not $Force) {
-    Write-Host 'SDD gate enforcement hook is already installed in global settings.' -ForegroundColor Green
+    Write-Host 'Spec Kit phase hook is already installed in global settings (script refreshed).' -ForegroundColor Green
     exit 0
 }
 
@@ -62,5 +62,5 @@ $settings.hooks.PreToolUse = @($settings.hooks.PreToolUse) + $newEntry
 
 $settings | ConvertTo-Json -Depth 10 | Set-Content $globalSettings -Encoding UTF8
 
-Write-Host "SDD gate enforcement hook installed in: $globalSettings" -ForegroundColor Green
+Write-Host "Spec Kit phase hook installed in: $globalSettings" -ForegroundColor Green
 Write-Host 'Restart Claude Code for the hook to take effect.' -ForegroundColor Cyan

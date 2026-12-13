@@ -3,7 +3,7 @@
 // Red phase: fails until dashboardControlMessages.js exists.
 //
 // The terminal socket carries two kinds of JSON frames: control messages meant
-// for the dashboard (phase gates, worktree offers, change briefs) and frames the
+// for the app's panels (worktree status and offers, change briefs) and frames the
 // terminal itself consumes (reattach, control transfer). The first kind must be
 // handed up to the app, and every time a new type was added to the backend and
 // not to this list, it was silently dropped — the specs/013 collision offer and
@@ -20,8 +20,8 @@ describe('isDashboardControlMessage', () => {
     expect(isDashboardControlMessage('CHANGE_BRIEF')).toBe(true)
   })
 
-  it.each(['SDD_PHASE_GATE', 'SDD_PHASE_STATUS', 'SDD_WORKTREE_COLLISION'])(
-    'still forwards the established SDD type %s',
+  it.each(['SDD_PHASE_STATUS', 'SDD_WORKTREE_COLLISION'])(
+    'still forwards the tab isolation type %s',
     (messageType) => {
       expect(isDashboardControlMessage(messageType)).toBe(true)
     }
@@ -44,7 +44,7 @@ describe('isDashboardControlMessage', () => {
 describe('DASHBOARD_CONTROL_MESSAGE_TYPES', () => {
   it('names every type the backend pushes for the dashboard, brief included', () => {
     expect([...DASHBOARD_CONTROL_MESSAGE_TYPES].sort()).toEqual(
-      ['CHANGE_BRIEF', 'SDD_PHASE_GATE', 'SDD_PHASE_STATUS', 'SDD_WORKTREE_COLLISION']
+      ['CHANGE_BRIEF', 'SDD_PHASE_STATUS', 'SDD_WORKTREE_COLLISION']
     )
   })
 })

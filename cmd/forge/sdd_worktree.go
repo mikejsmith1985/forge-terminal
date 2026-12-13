@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/mikejsmith1985/forge-terminal/internal/sdd"
 
@@ -429,7 +430,27 @@ func retargetSessionShell(sessionID, worktreePath string) {
 	// `cd "<path>"` is valid in PowerShell (cd → Set-Location) and POSIX shells; forward
 	// slashes are accepted by Git Bash and PowerShell on Windows.
 	command := fmt.Sprintf("cd %q", filepath.ToSlash(worktreePath))
-	go injectSddCommand(sessionID, command)
+	go injectSessionCommand(sessionID, command)
+}
+
+// injectSessionCommand types a command into a session's terminal once it is quiet, mirroring
+// handleMacro's core flow so a cd never lands in the middle of other output.
+func injectSessionCommand(sessionID, command string) {
+	if termHandler == nil {
+		return
+	}
+	session, found := termHandler.GetSession(sessionID)
+	if !found {
+		log.Printf("[sdd] inject: session %s not found", sessionID)
+		return
+	}
+	startedAt := time.Now()
+	time.Sleep(time.Duration(defaultMacroMinDelayMs) * time.Millisecond)
+	waitForPTYQuiet(session, defaultMacroQuietMs, defaultMacroMaxDelayMs, startedAt, startedAt)
+	mode := pickMacroMode(session, "")
+	if _, _, err := writeMacro(session, command, mode); err != nil {
+		log.Printf("[sdd] inject failed for session %s: %v", sessionID, err)
+	}
 }
 
 // pushWorktreeCollisionPrompt offers (never forces) isolation to a session that bound to a repo
@@ -444,6 +465,6 @@ func pushWorktreeCollisionPrompt(sessionID, repoRoot string) {
 		"type":      "SDD_WORKTREE_COLLISION",
 		"sessionId": sessionID,
 		"repoRoot":  repoRoot,
-		"message":   "This repository already has an active SDD pipeline. Open this tab in an isolated worktree to avoid collisions?",
+		"message":   "Another tab is already working in this repository. Open this tab in an isolated worktree to avoid collisions?",
 	})
 }

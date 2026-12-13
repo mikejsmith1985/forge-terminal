@@ -542,7 +542,7 @@ const ForgeTerminal = forwardRef(function ForgeTerminal({
   onConnectionChange = null,
   onWaitingChange = null, // Callback when prompt waiting state changes
   onDirectoryChange = null, // Callback when directory changes (for tab rename)
-  onSddGate = null, // Callback with the raw SDD_PHASE_GATE message JSON (specs/003 decision card)
+  onControlMessage = null, // Callback with each raw dashboard control message (worktree status/offer, change brief)
   onCopy = null, // Callback when text is copied (for toast notification)
   onPaste = null, // Callback when text is pasted (for toast notification)
   onFileOpen = null, // Callback when file path is double-clicked to open in editor
@@ -576,7 +576,7 @@ const ForgeTerminal = forwardRef(function ForgeTerminal({
   const tabNameRef = useRef(tabName);
   const lastDirectoryRef = useRef(null);
   const onDirectoryChangeRef = useRef(onDirectoryChange);
-  const onSddGateRef = useRef(onSddGate);
+  const onControlMessageRef = useRef(onControlMessage);
   const onCopyRef = useRef(onCopy);
   const onPasteRef = useRef(onPaste);
   const onFileOpenRef = useRef(onFileOpen);
@@ -726,10 +726,10 @@ const ForgeTerminal = forwardRef(function ForgeTerminal({
     onDirectoryChangeRef.current = onDirectoryChange;
   }, [onDirectoryChange]);
 
-  // Keep onSddGate ref updated so the WebSocket handler always calls the latest callback.
+  // Keep onControlMessage ref updated so the WebSocket handler always calls the latest callback.
   useEffect(() => {
-    onSddGateRef.current = onSddGate;
-  }, [onSddGate]);
+    onControlMessageRef.current = onControlMessage;
+  }, [onControlMessage]);
 
   // Keep onCopy ref updated
   useEffect(() => {
@@ -1934,13 +1934,13 @@ const ForgeTerminal = forwardRef(function ForgeTerminal({
             try {
               const msg = JSON.parse(str);
 
-              // Dashboard control messages (specs/003, 006, 013, 014): phase gates, live
-              // status, worktree-collision offers and change briefs go up to the app hook
+              // Dashboard control messages (specs/011, 013, 014): worktree status,
+              // worktree-collision offers and change briefs go up to the app hooks
               // and stop — they are control messages, not terminal output. The list lives
               // in dashboardControlMessages.js with a test naming every type, because a
               // type missing from an inline check here was dropped silently twice.
               if (isDashboardControlMessage(msg.type)) {
-                if (onSddGateRef.current) onSddGateRef.current(str);
+                if (onControlMessageRef.current) onControlMessageRef.current(str);
                 return;
               }
 

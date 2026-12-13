@@ -4,11 +4,8 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -53,35 +50,14 @@ func TestSameSddRepo(t *testing.T) {
 		want        bool
 	}{
 		{"C:/a/b", "C:/a/b", true},
-		{"C:/a/b", "C:/a/b/", true},          // trailing slash tolerated
-		{`C:\a\b`, "C:/a/b", true},            // separator-insensitive
-		{"C:/A/B", "c:/a/b", true},            // case-insensitive (Windows)
+		{"C:/a/b", "C:/a/b/", true}, // trailing slash tolerated
+		{`C:\a\b`, "C:/a/b", true},  // separator-insensitive
+		{"C:/A/B", "c:/a/b", true},  // case-insensitive (Windows)
 		{"C:/a/b", "C:/a/c", false},
 	}
 	for _, testCase := range cases {
 		if got := sameSddRepo(testCase.left, testCase.right); got != testCase.want {
 			t.Errorf("sameSddRepo(%q,%q) = %v, want %v", testCase.left, testCase.right, got, testCase.want)
-		}
-	}
-}
-
-func TestSddGateEnvelope_FlattensWithType(t *testing.T) {
-	envelope := sddGateEnvelope{
-		Type: "SDD_PHASE_GATE",
-		DecisionCard: sdd.DecisionCard{
-			ID:      "c1",
-			Phase:   sdd.PhasePlan,
-			Actions: []sdd.Action{sdd.ActionApprove, sdd.ActionReject, sdd.ActionClarify},
-		},
-	}
-	raw, err := json.Marshal(envelope)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded := string(raw)
-	for _, want := range []string{`"type":"SDD_PHASE_GATE"`, `"cardId":"c1"`, `"phase":"plan"`, `"actions":`} {
-		if !strings.Contains(encoded, want) {
-			t.Errorf("envelope JSON missing %s: %s", want, encoded)
 		}
 	}
 }
@@ -94,23 +70,12 @@ func TestHandleSddBind_RequiresFields(t *testing.T) {
 	}
 }
 
-// Eager bind: a session binds even when the repo has no .specify/feature.json yet (the feature
-// is learned lazily when an artifact appears). And re-binding the same repo is a no-op that
-// reuses the existing pipeline rather than replacing it (which would invalidate an open card).
-// --- T016: buildPhaseStatuses unit tests (Red: fails until T008 implements the function) ---
+// ── buildPhaseStatuses ───────────────────────────────────────────────────────
 
-// newTestPipeline creates a fresh sddPipeline with a mocked orchestrator for unit tests.
-// The orchestrator uses a temp dir for history so no real ~/.forge/sdd is touched.
+// newTestPipeline creates a fresh sddPipeline with a real orchestrator for unit tests.
 func newTestPipeline(t *testing.T, sessionID string) *sddPipeline {
 	t.Helper()
-	orchestrator := sdd.NewOrchestrator(sdd.Options{
-		SessionID:      sessionID,
-		HistoryBaseDir: t.TempDir(),
-		Injector:       sdd.InjectorFunc(func(string, string) error { return nil }),
-		Broadcaster:    sdd.BroadcasterFunc(func(sdd.DecisionCard) error { return nil }),
-		Summarize:      func(sdd.PhaseName) sdd.PhaseSummary { return sdd.PhaseSummary{Headline: "H"} },
-		NewCardID:      func(p sdd.PhaseName) string { return "card-" + string(p) },
-	})
+	orchestrator := sdd.NewOrchestrator(sdd.Options{SessionID: sessionID})
 	return &sddPipeline{orchestrator: orchestrator, repoRoot: t.TempDir()}
 }
 
@@ -131,49 +96,15 @@ func TestBuildPhaseStatuses_NoPhasesStarted_AllPending(t *testing.T) {
 
 func TestBuildPhaseStatuses_TwoPhasesComplete_CorrectStatuses(t *testing.T) {
 	pipeline := newTestPipeline(t, "two-done-sess")
-	// Complete specify → approve → complete clarify → approve leaves Status=Advancing, CurrentPhase=clarify
+	// Specify then Clarify finish with no approval step in between.
 	pipeline.orchestrator.HandlePhaseComplete(sdd.PhaseSpecify, "spec.md")
-	if _, err := pipeline.orchestrator.SubmitDecision(sdd.Decision{Phase: sdd.PhaseSpecify, Action: sdd.ActionApprove}); err != nil {
-		t.Fatalf("approve specify: %v", err)
-	}
 	pipeline.orchestrator.HandlePhaseComplete(sdd.PhaseClarify, "spec.md")
-	if _, err := pipeline.orchestrator.SubmitDecision(sdd.Decision{Phase: sdd.PhaseClarify, Action: sdd.ActionApprove}); err != nil {
-		t.Fatalf("approve clarify: %v", err)
-	}
 
 	statuses := buildPhaseStatuses(pipeline)
 
 	wantStatuses := map[sdd.PhaseName]sdd.PhaseDisplayStatus{
 		sdd.PhaseSpecify:   sdd.PhaseDisplayComplete,
 		sdd.PhaseClarify:   sdd.PhaseDisplayComplete,
-		sdd.PhasePlan:      sdd.PhaseDisplayActive,
-		sdd.PhaseValidate:  sdd.PhaseDisplayPending,
-		sdd.PhaseImplement: sdd.PhaseDisplayPending,
-	}
-	for _, entry := range statuses {
-		if want, ok := wantStatuses[entry.Phase]; ok && entry.DisplayStatus != want {
-			t.Errorf("phase %s: got %s, want %s", entry.Phase, entry.DisplayStatus, want)
-		}
-	}
-}
-
-func TestBuildPhaseStatuses_PhaseRejected_PipelineStopped(t *testing.T) {
-	pipeline := newTestPipeline(t, "reject-sess")
-	// Approve specify, then reject clarify
-	pipeline.orchestrator.HandlePhaseComplete(sdd.PhaseSpecify, "spec.md")
-	if _, err := pipeline.orchestrator.SubmitDecision(sdd.Decision{Phase: sdd.PhaseSpecify, Action: sdd.ActionApprove}); err != nil {
-		t.Fatalf("approve specify: %v", err)
-	}
-	pipeline.orchestrator.HandlePhaseComplete(sdd.PhaseClarify, "spec.md")
-	if _, err := pipeline.orchestrator.SubmitDecision(sdd.Decision{Phase: sdd.PhaseClarify, Action: sdd.ActionReject}); err != nil {
-		t.Fatalf("reject clarify: %v", err)
-	}
-
-	statuses := buildPhaseStatuses(pipeline)
-
-	wantStatuses := map[sdd.PhaseName]sdd.PhaseDisplayStatus{
-		sdd.PhaseSpecify:   sdd.PhaseDisplayComplete,
-		sdd.PhaseClarify:   sdd.PhaseDisplayRejected,
 		sdd.PhasePlan:      sdd.PhaseDisplayPending,
 		sdd.PhaseValidate:  sdd.PhaseDisplayPending,
 		sdd.PhaseImplement: sdd.PhaseDisplayPending,
@@ -231,34 +162,11 @@ func TestBuildPhaseStatuses_ArtifactPaths_EmptyForNoArtifactPhases(t *testing.T)
 	}
 }
 
-// --- end T016 ---
-
-// --- T005: derivePhaseDisplayStatus run-count tests (Red until T006 adds runCount param) ---
-
-func TestDerivePhaseDisplayStatus_IteratingWhenRunCountGe2AndAwaiting(t *testing.T) {
-	// phaseOrder == currentOrder, status == AwaitingDecision, runCount >= 2 → iterating
-	got := derivePhaseDisplayStatus(2, 2, sdd.StatusAwaitingDecision, 2)
-	if got != sdd.PhaseDisplayIterating {
-		t.Errorf("runCount=2 awaiting → got %q, want iterating", got)
-	}
-	got = derivePhaseDisplayStatus(2, 2, sdd.StatusAwaitingDecision, 5)
-	if got != sdd.PhaseDisplayIterating {
-		t.Errorf("runCount=5 awaiting → got %q, want iterating", got)
-	}
-}
-
-func TestDerivePhaseDisplayStatus_AwaitingDecisionWhenRunCount1(t *testing.T) {
-	// phaseOrder == currentOrder, status == AwaitingDecision, runCount == 1 → awaiting-decision
-	got := derivePhaseDisplayStatus(2, 2, sdd.StatusAwaitingDecision, 1)
-	if got != sdd.PhaseDisplayAwaitingDecision {
-		t.Errorf("runCount=1 awaiting → got %q, want awaiting-decision", got)
-	}
-}
+// ── derivePhaseDisplayStatus ─────────────────────────────────────────────────
 
 func TestDerivePhaseDisplayStatus_RunningCurrentPhaseIsActive(t *testing.T) {
-	// phaseOrder == currentOrder, status == StatusRunning → active (spinner shown while the
-	// terminal is still producing output, before the decision gate opens).
-	got := derivePhaseDisplayStatus(1, 1, sdd.StatusRunning, 0)
+	// phaseOrder == currentOrder, status == StatusRunning → active while the phase runs.
+	got := derivePhaseDisplayStatus(1, 1, sdd.StatusRunning)
 	if got != sdd.PhaseDisplayActive {
 		t.Errorf("StatusRunning current phase → got %q, want active", got)
 	}
@@ -266,7 +174,7 @@ func TestDerivePhaseDisplayStatus_RunningCurrentPhaseIsActive(t *testing.T) {
 
 func TestBuildPhaseStatuses_PhaseRunning_ShowsActiveSpinner(t *testing.T) {
 	pipeline := newTestPipeline(t, "running-sess")
-	// Simulate artifact detected but terminal not yet settled (what gateSddArtifact does
+	// Simulate artifact detected but terminal not yet settled (what trackSddArtifact does
 	// synchronously before launching the settlement goroutine).
 	pipeline.orchestrator.MarkPhaseRunning(sdd.PhaseSpecify)
 
@@ -287,96 +195,30 @@ func TestBuildPhaseStatuses_PhaseRunning_ShowsActiveSpinner(t *testing.T) {
 	}
 }
 
-func TestDerivePhaseDisplayStatus_ExistingCasesUnchanged(t *testing.T) {
-	// Existing behaviour (no phases started, phase before current, rejected) must be unaffected.
+func TestDerivePhaseDisplayStatus_PositionAndStatusCases(t *testing.T) {
 	cases := []struct {
 		phaseOrder, currentOrder int
 		status                   sdd.PipelineStatus
-		runCount                 int
 		want                     sdd.PhaseDisplayStatus
 	}{
-		{1, 0, sdd.StatusIdle, 0, sdd.PhaseDisplayPending},
-		{1, 2, sdd.StatusAwaitingDecision, 0, sdd.PhaseDisplayComplete},
-		{2, 2, sdd.StatusRejected, 1, sdd.PhaseDisplayRejected},
-		{3, 2, sdd.StatusAdvancing, 0, sdd.PhaseDisplayActive},
-		{4, 2, sdd.StatusAdvancing, 0, sdd.PhaseDisplayPending},
+		{1, 0, sdd.StatusIdle, sdd.PhaseDisplayPending},
+		{1, 2, sdd.StatusRunning, sdd.PhaseDisplayComplete},
+		{2, 2, sdd.StatusPhaseComplete, sdd.PhaseDisplayComplete},
+		{6, 6, sdd.StatusComplete, sdd.PhaseDisplayComplete},
+		{3, 2, sdd.StatusPhaseComplete, sdd.PhaseDisplayPending},
 	}
 	for _, tc := range cases {
-		got := derivePhaseDisplayStatus(tc.phaseOrder, tc.currentOrder, tc.status, tc.runCount)
+		got := derivePhaseDisplayStatus(tc.phaseOrder, tc.currentOrder, tc.status)
 		if got != tc.want {
-			t.Errorf("derivePhaseDisplayStatus(%d,%d,%q,%d) = %q, want %q",
-				tc.phaseOrder, tc.currentOrder, tc.status, tc.runCount, got, tc.want)
+			t.Errorf("derivePhaseDisplayStatus(%d,%d,%q) = %q, want %q",
+				tc.phaseOrder, tc.currentOrder, tc.status, got, tc.want)
 		}
 	}
 }
 
-// --- end T005 ---
-
-// --- T023: readSddArtifactPreview unit tests (Red: fails until T020 implements the function) ---
-
-func TestReadSddArtifactPreview_ShortFile_NotTruncated(t *testing.T) {
-	dir := t.TempDir()
-	content := "line one\nline two\nline three\n"
-	path := filepath.Join(dir, "spec.md")
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	preview := readSddArtifactPreview(path, 200)
-
-	if preview.IsTruncated {
-		t.Errorf("short file should not be truncated, got IsTruncated=true")
-	}
-	if preview.TotalLines != 3 {
-		t.Errorf("TotalLines = %d, want 3", preview.TotalLines)
-	}
-	if !strings.Contains(preview.Content, "line one") {
-		t.Errorf("content missing 'line one': %q", preview.Content)
-	}
-	if preview.FilePath != path {
-		t.Errorf("FilePath = %q, want %q", preview.FilePath, path)
-	}
-}
-
-func TestReadSddArtifactPreview_LongFile_Truncated(t *testing.T) {
-	dir := t.TempDir()
-	var sb strings.Builder
-	for i := 1; i <= 250; i++ {
-		fmt.Fprintf(&sb, "line %d\n", i)
-	}
-	path := filepath.Join(dir, "plan.md")
-	if err := os.WriteFile(path, []byte(sb.String()), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	preview := readSddArtifactPreview(path, 200)
-
-	if !preview.IsTruncated {
-		t.Errorf("long file should be truncated, got IsTruncated=false")
-	}
-	if preview.TotalLines != 250 {
-		t.Errorf("TotalLines = %d, want 250", preview.TotalLines)
-	}
-	// Content must contain exactly maxLines lines (200).
-	got := strings.Count(strings.TrimRight(preview.Content, "\n"), "\n") + 1
-	if got != 200 {
-		t.Errorf("truncated content has %d lines, want 200", got)
-	}
-}
-
-func TestReadSddArtifactPreview_MissingFile_EmptyContent(t *testing.T) {
-	preview := readSddArtifactPreview("/no/such/file.md", 200)
-
-	if preview.Content != "" {
-		t.Errorf("missing file should yield empty content, got %q", preview.Content)
-	}
-	if preview.IsTruncated {
-		t.Errorf("missing file should not be truncated, got IsTruncated=true")
-	}
-}
-
-// --- end T023 ---
-
+// Eager bind: a session binds even when the repo has no .specify/feature.json yet (the feature
+// is learned lazily when an artifact appears). And re-binding the same repo is a no-op that
+// reuses the existing pipeline rather than replacing it.
 func TestHandleSddBind_EagerAndIdempotent(t *testing.T) {
 	repo := t.TempDir() // no .specify/feature.json — eager bind must still succeed
 	sessionID := "bind-test-session"
@@ -398,7 +240,7 @@ func TestHandleSddBind_EagerAndIdempotent(t *testing.T) {
 		t.Fatalf("expected a pipeline registered for %s", sessionID)
 	}
 
-	// Second identical bind must reuse the same pipeline (no replacement → no card invalidation).
+	// Second identical bind must reuse the same pipeline (no replacement).
 	second := httptest.NewRecorder()
 	handleSddBind(second, httptest.NewRequest(http.MethodPost, "/api/sdd/bind", strings.NewReader(body)))
 	if second.Code != http.StatusOK {

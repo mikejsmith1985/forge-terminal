@@ -2177,7 +2177,7 @@ function App() {
                     onSpawnFailed={handleSpawnFailed}
                     onWaitingChange={(isWaiting) => handleWaitingChange(tab.id, isWaiting)}
                     onDirectoryChange={(folderName, fullPath) => handleDirectoryChange(tab.id, folderName, fullPath)}
-                    onSddGate={tab.id === activeTabId ? (raw) => {
+                    onControlMessage={tab.id === activeTabId ? (raw) => {
                       tabIsolation.handleWsMessage(raw)
                       changeBrief.handleWsMessage(raw)
                     } : undefined}
