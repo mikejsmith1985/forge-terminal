@@ -1,0 +1,30 @@
+# Where this appears: the "Hard rules" check on every pull request, and Actions > Hard rules.
+# What it does: runs .github/hard-rules/check.py on what the pull request adds.
+name: Hard rules
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  hard-rules:
+    name: Hard rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          filter: blob:none
+      - name: Check what this pull request adds
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PRIVATE_NAMES: ${{ secrets.HARD_RULES_PRIVATE_NAMES }}
+        run: python3 .github/hard-rules/check.py
